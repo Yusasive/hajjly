@@ -1,0 +1,39 @@
+import type { Metadata, Viewport } from 'next';
+import { Fraunces, Inter } from 'next/font/google';
+import Link from 'next/link';
+import type { ReactNode } from 'react';
+import './globals.css';
+import { Providers } from './providers';
+
+const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
+const fraunces = Fraunces({ subsets: ['latin'], variable: '--font-fraunces', display: 'swap', weight: ['500', '600'] });
+
+export const metadata: Metadata = {
+  title: { default: 'Hajjly: Umrah with people like you', template: '%s · Hajjly' },
+  description: 'Book Umrah with a curated cohort of peers through licensed operators. Clear prices, clear terms, every step visible.',
+};
+
+export const viewport: Viewport = { themeColor: '#1f5a45', width: 'device-width', initialScale: 1 };
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en-NG" className={`${inter.variable} ${fraunces.variable}`}>
+      <body className="min-h-dvh">
+        <Providers>
+          <header className="border-b border-ink/10">
+            <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-4">
+              <Link href="/" className="font-serif text-2xl font-semibold text-pine">
+                Hajjly
+              </Link>
+              <nav className="flex items-center gap-5 text-sm font-medium text-ink/70">
+                <Link href="/cohorts" className="hover:text-ink">Cohorts</Link>
+                <Link href="/account" className="hover:text-ink">Account</Link>
+              </nav>
+            </div>
+          </header>
+          <main>{children}</main>
+        </Providers>
+      </body>
+    </html>
+  );
+}

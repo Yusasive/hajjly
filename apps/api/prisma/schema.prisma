@@ -1,0 +1,505 @@
+// Hajjly MVP schema (TRD v1.1, Section 4.3).
+// Rules: money is BIGINT kobo with a currency; no wallet, balance or savings
+// entity may exist (checked by scripts/schema-lint.mjs); statuses change only
+// through *.state-machine.ts services; AuditLog is append-only (trigger).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  TRAVELLER
+  OPERATOR
+  AGENT
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum CohortStatus {
+  DRAFT
+  OPEN
+  FULL
+  CONFIRMED
+  DEPARTED
+  COMPLETED
+  CANCELLED
+}
+
+enum CohortAccess {
+  OPEN
+  APPLICATION
+}
+
+enum ApplicationStatus {
+  PENDING
+  APPROVED
+  DECLINED
+  WAITLISTED
+  WITHDRAWN
+}
+
+enum BookingStatus {
+  PENDING_APPROVAL
+  HELD
+  PAID
+  EXPIRED
+  CANCELLED
+  TRANSFERRED
+}
+
+enum PaymentStatus {
+  INITIATED
+  SUCCESS
+  FAILED
+  ABANDONED
+}
+
+enum PaymentMethod {
+  PAYSTACK
+  OFFLINE_TRANSFER
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  PROCESSING
+  COMPLETED
+  FAILED
+  REJECTED
+}
+
+enum DocumentStatus {
+  RECEIVED
+  UNDER_REVIEW
+  APPROVED
+  NEEDS_FIXING
+  DELETED
+}
+
+enum Stage {
+  SUBMITTED
+  UNDER_REVIEW
+  SENT_TO_OPERATOR
+  VISA_PROCESSING
+  VISA_APPROVED
+  READY_TO_TRAVEL
+  VISA_REFUSED
+}
+
+// ---------------------------------------------------------------- Identity
+
+model User {
+  id            String     @id @default(uuid(7)) @db.Uuid
+  role          Role       @default(TRAVELLER)
+  status        UserStatus @default(ACTIVE)
+  // Null until onboarding: passwordless sign-up verifies the phone or email first.
+  firstName     String?
+  lastName      String?
+  phone         String?    @unique
+  email         String?    @unique
+  phoneVerified Boolean    @default(false)
+  emailVerified Boolean    @default(false)
+  profession    String?
+  city          String?
+  interests     String[]
+  communityTags String[]
+  onboardedAt   DateTime?
+  mfaSecret     String? // KMS envelope-encrypted, staff and operators only
+  operatorId    String?    @db.Uuid
+  operator      Operator?  @relation(fields: [operatorId], references: [id])
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  bookings       Booking[]
+  applications   Application[]
+  consents       Consent[]
+  refreshTokens  RefreshToken[]
+  supportThreads SupportThread[]
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id])
+  familyId  String    @db.Uuid // all rotations of one sign-in share a family
+  tokenHash String    @unique // SHA-256 of the token, never the token itself
+  expiresAt DateTime
+  rotatedAt DateTime? // set when exchanged for a new token
+  revokedAt DateTime? // set on logout or on reuse of a rotated token
+  ip        String?
+  userAgent String?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model Consent {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id])
+  type      String // PRIVACY_NOTICE, DOCUMENT_STORAGE, ANALYTICS, MARKETING
+  version   String
+  granted   Boolean
+  createdAt DateTime @default(now())
+
+  @@index([userId, type, createdAt])
+}
+
+// ---------------------------------------------------------------- Catalogue
+
+model Operator {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  name               String
+  licenceNumber      String
+  licenceExpiresAt   DateTime?
+  contactEmail       String
+  contactPhone       String
+  paystackSubaccount String? // ACCT_xxx
+  status             String    @default("PENDING") // PENDING, ACTIVE, SUSPENDED
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  users    User[]
+  packages Package[]
+}
+
+model Package {
+  id                String   @id @default(uuid(7)) @db.Uuid
+  operatorId        String   @db.Uuid
+  operator          Operator @relation(fields: [operatorId], references: [id])
+  name              String
+  inclusions        Json // [{ label, detail }]
+  priceMinor        BigInt // operator package price in kobo
+  serviceFeeMinor   BigInt // Hajjly fee in kobo
+  currency          String   @default("NGN")
+  termsMarkdown     String
+  refundSchedule    Json // [{ daysBeforeDepartureMin, percentOfPackage, serviceFeeRefundable }]
+  documentChecklist Json // [{ type, label, required, notes }]
+  version           Int      @default(1)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  cohorts Cohort[]
+}
+
+model Cohort {
+  id                  String       @id @default(uuid(7)) @db.Uuid
+  packageId           String       @db.Uuid
+  package             Package      @relation(fields: [packageId], references: [id])
+  title               String
+  slug                String       @unique
+  communityTag        String? // null means Open community
+  access              CohortAccess @default(OPEN)
+  departureDate       DateTime     @db.Date
+  returnDate          DateTime     @db.Date
+  capacity            Int
+  minimumSize         Int
+  seatsTaken          Int          @default(0) // held + paid, maintained transactionally by the cohorts module only
+  seatsPaid           Int          @default(0)
+  holdHours           Int          @default(48)
+  applicationDeadline DateTime?
+  paymentDeadline     DateTime
+  status              CohortStatus @default(DRAFT)
+  groupInviteUrl      String? // envelope-encrypted, shown only to PAID travellers
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  bookings     Booking[]
+  applications Application[]
+
+  @@index([status, departureDate])
+}
+
+// ---------------------------------------------------------------- Booking
+
+model Application {
+  id         String            @id @default(uuid(7)) @db.Uuid
+  cohortId   String            @db.Uuid
+  cohort     Cohort            @relation(fields: [cohortId], references: [id])
+  userId     String            @db.Uuid
+  user       User              @relation(fields: [userId], references: [id])
+  answers    Json
+  status     ApplicationStatus @default(PENDING)
+  reviewerId String?           @db.Uuid
+  reviewNote String?
+  reviewedAt DateTime?
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  booking Booking?
+
+  @@unique([cohortId, userId])
+}
+
+model Booking {
+  id                     String        @id @default(uuid(7)) @db.Uuid
+  reference              String        @unique // HJL-2027-000123
+  userId                 String        @db.Uuid
+  user                   User          @relation(fields: [userId], references: [id])
+  cohortId               String        @db.Uuid
+  cohort                 Cohort        @relation(fields: [cohortId], references: [id])
+  applicationId          String?       @unique @db.Uuid
+  application            Application?  @relation(fields: [applicationId], references: [id])
+  status                 BookingStatus
+  packagePriceMinor      BigInt // copied at booking time
+  serviceFeeMinor        BigInt // copied at booking time
+  totalMinor             BigInt
+  currency               String
+  refundScheduleSnapshot Json // copied at booking time
+  termsVersion           Int
+  termsAcceptedAt        DateTime?
+  holdExpiresAt          DateTime?
+  paidAt                 DateTime?
+  cancelledAt            DateTime?
+  cancelReason           String?
+  transferredToId        String?       @db.Uuid
+  currentStage           Stage?
+  assignedAgentId        String?       @db.Uuid
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+
+  payments  Payment[]
+  refunds   Refund[]
+  documents Document[]
+  stages    StageEvent[]
+
+  @@index([cohortId, status])
+  @@index([status, holdExpiresAt])
+}
+
+// ---------------------------------------------------------------- Money
+
+model Payment {
+  id                 String        @id @default(uuid(7)) @db.Uuid
+  bookingId          String        @db.Uuid // NOT NULL: no payment without a booking
+  booking            Booking       @relation(fields: [bookingId], references: [id])
+  amountMinor        BigInt
+  currency           String
+  method             PaymentMethod
+  provider           String? // paystack, flutterwave
+  providerReference  String?       @unique
+  status             PaymentStatus @default(INITIATED)
+  operatorShareMinor BigInt?
+  hajjlyFeeMinor     BigInt?
+  proofFileKey       String? // offline payments
+  recordedById       String?       @db.Uuid // offline payments
+  receiptNumber      String?       @unique
+  rawProviderData    Json?
+  paidAt             DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  refunds Refund[]
+
+  @@index([status, createdAt])
+}
+
+model Refund {
+  id                String       @id @default(uuid(7)) @db.Uuid
+  bookingId         String       @db.Uuid
+  booking           Booking      @relation(fields: [bookingId], references: [id])
+  paymentId         String       @db.Uuid
+  payment           Payment      @relation(fields: [paymentId], references: [id])
+  amountMinor       BigInt
+  reason            String
+  calculation       Json // which schedule row applied and why
+  status            RefundStatus @default(REQUESTED)
+  providerReference String?
+  initiatedById     String       @db.Uuid
+  approvedById      String?      @db.Uuid
+  completedAt       DateTime?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+}
+
+model ReconciliationRun {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  provider          String // paystack
+  periodStart       DateTime
+  periodEnd         DateTime
+  status            String    @default("RUNNING") // RUNNING, COMPLETED, FAILED
+  matchedCount      Int       @default(0)
+  missingInHajjly   Int       @default(0)
+  missingAtProvider Int       @default(0)
+  amountMismatch    Int       @default(0)
+  error             String?
+  startedAt         DateTime  @default(now())
+  finishedAt        DateTime?
+
+  items ReconciliationItem[]
+
+  @@unique([provider, periodStart, periodEnd])
+}
+
+model ReconciliationItem {
+  id                String            @id @default(uuid(7)) @db.Uuid
+  runId             String            @db.Uuid
+  run               ReconciliationRun @relation(fields: [runId], references: [id])
+  kind              String // TRANSACTION, REFUND, SETTLEMENT
+  result            String // MATCHED, MISSING_IN_HAJJLY, MISSING_AT_PROVIDER, AMOUNT_MISMATCH
+  providerReference String?
+  paymentId         String?           @db.Uuid
+  refundId          String?           @db.Uuid
+  expectedMinor     BigInt?
+  actualMinor       BigInt?
+  resolution        String? // free text, set by staff
+  resolvedById      String?           @db.Uuid
+  resolvedAt        DateTime?
+  createdAt         DateTime          @default(now())
+
+  @@index([runId, result])
+}
+
+// ---------------------------------------------------------------- Fulfilment
+
+model Document {
+  id              String         @id @default(uuid(7)) @db.Uuid
+  bookingId       String         @db.Uuid
+  booking         Booking        @relation(fields: [bookingId], references: [id])
+  type            String // PASSPORT, PHOTO, YELLOW_FEVER, MENINGITIS, NIN, ...
+  fileKey         String? // S3 key, null after deletion
+  mimeType        String
+  sizeBytes       Int
+  sha256          String
+  status          DocumentStatus @default(RECEIVED)
+  rejectionReason String?
+  reviewerId      String?        @db.Uuid
+  reviewedAt      DateTime?
+  deleteAfter     DateTime?
+  deletedAt       DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([bookingId, type])
+  @@index([deleteAfter])
+}
+
+model StageEvent {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  bookingId   String   @db.Uuid
+  booking     Booking  @relation(fields: [bookingId], references: [id])
+  stage       Stage
+  note        String?
+  changedById String   @db.Uuid
+  createdAt   DateTime @default(now())
+}
+
+// ---------------------------------------------------------------- Engagement
+
+model SupportThread {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id])
+  bookingId  String?  @db.Uuid
+  subject    String
+  status     String   @default("OPEN") // OPEN, PENDING_TRAVELLER, RESOLVED
+  assigneeId String?  @db.Uuid
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  messages Message[]
+}
+
+model Message {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  threadId    String        @db.Uuid
+  thread      SupportThread @relation(fields: [threadId], references: [id])
+  senderId    String        @db.Uuid
+  body        String
+  attachments Json?
+  createdAt   DateTime      @default(now())
+}
+
+model NotificationTemplate {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  key         String // PAYMENT_RECEIVED, SEAT_RELEASED, ...
+  channel     String // EMAIL, SMS, WHATSAPP, IN_APP
+  subject     String?
+  body        String // Handlebars
+  essential   Boolean  @default(false)
+  version     Int      @default(1)
+  updatedById String?  @db.Uuid
+  updatedAt   DateTime @updatedAt
+
+  @@unique([key, channel])
+}
+
+model Notification {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  userId      String    @db.Uuid
+  templateKey String
+  channel     String
+  payload     Json
+  status      String    @default("QUEUED") // QUEUED, SENT, DELIVERED, FAILED
+  providerRef String?
+  error       String?
+  readAt      DateTime?
+  sentAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([userId, createdAt])
+}
+
+// ---------------------------------------------------------------- Platform
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  actorId    String?  @db.Uuid // null for system jobs
+  actorRole  String
+  action     String // BOOKING_CANCELLED, DOCUMENT_APPROVED, REFUND_INITIATED, ...
+  entityType String
+  entityId   String
+  before     Json?
+  after      Json?
+  requestId  String?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+}
+
+// Written in the same transaction as the state change it describes.
+// The relay publishes unsent rows to BullMQ (at least once); consumers are idempotent.
+model OutboxEvent {
+  id            BigInt    @id @default(autoincrement())
+  eventType     String // booking.held, payment.succeeded, cohort.cancelled, ...
+  aggregateType String // Booking, Payment, Cohort, ...
+  aggregateId   String
+  payload       Json
+  attempts      Int       @default(0)
+  lastError     String?
+  publishedAt   DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([publishedAt, id])
+}
+
+// Durable idempotency for money endpoints. Redis caches lookups; this table is the record.
+model IdempotencyKey {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  userId         String    @db.Uuid
+  key            String // value of the Idempotency-Key header
+  method         String
+  path           String
+  requestHash    String // SHA-256 of the body; a reused key with a different body is rejected
+  responseStatus Int?
+  responseBody   Json?
+  lockedUntil    DateTime? // set while the first request is in flight
+  expiresAt      DateTime // 24 hours after creation
+  createdAt      DateTime  @default(now())
+
+  @@unique([userId, key])
+  @@index([expiresAt])
+}

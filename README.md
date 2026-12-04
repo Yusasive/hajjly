@@ -1,0 +1,66 @@
+# Hajjly
+
+Digital Hajj and Umrah agent: book a seat in a curated cohort, pay the operator through a licensed provider, submit documents and track the application. Hajjly never holds traveller funds.
+
+| Document | What it covers |
+|---|---|
+| [Hajjly_PRD.md](Hajjly_PRD.md) | Product requirements |
+| [Hajjly_TRD.md](Hajjly_TRD.md) | Technical requirements |
+| [Hajjly_Architecture.md](Hajjly_Architecture.md) | Architecture strategy and rules |
+| [Hajjly_Milestones.md](Hajjly_Milestones.md) | Delivery milestones and exit criteria |
+
+## Layout
+
+```
+apps/api         NestJS 11: HTTP api (src/main.ts) and worker (src/worker.ts), Prisma schema and migrations
+apps/web         Next.js 15: traveller, operator (/operator) and staff (/staff) routes
+packages/shared  Zod schemas, enums, error codes, money and phone helpers (used by api and web)
+packages/ui      Shared React components and design tokens
+infra/terraform  AWS: platform module, staging and production environments
+scripts          Guardrails: schema lint, architecture lint, JavaScript budget
+```
+
+## Local development
+
+Requires Node 24 (`.nvmrc`), pnpm 9 and Docker.
+
+```bash
+pnpm install
+pnpm db:up                                    # Postgres :5432, Redis :6380, MailHog :8025, LocalStack :4566
+cp apps/api/.env.example apps/api/.env
+cp apps/web/.env.example apps/web/.env.local
+pnpm --filter @hajjly/shared build
+pnpm --filter @hajjly/api db:deploy           # apply migrations
+pnpm --filter @hajjly/api build && pnpm --filter @hajjly/api seed:dev   # SAMPLE operator, package and cohorts
+
+pnpm --filter @hajjly/api dev                 # api on http://localhost:4000/api/v1
+pnpm --filter @hajjly/api dev:worker          # outbox relay and queue consumers
+pnpm --filter @hajjly/web dev                 # web on http://localhost:3000
+```
+
+Sign-in codes: with `SMS_PROVIDER=log`, phone codes print in the api terminal (`[dev sms]`). Email codes land in MailHog at http://localhost:8025.
+
+Staff and operators (seeded: `admin@hajjly.local`, `agent@hajjly.local`, `operator@hajjly.local`) sign in by email, then set up an authenticator app on first sign-in. To create the first admin anywhere else: `pnpm --filter @hajjly/api admin:create --email … --first … --last …`.
+
+## Checks (all run in CI)
+
+```bash
+pnpm check:schema   # no wallet, balance, savings, stored value or top-up in the schema (PRD 7.1)
+pnpm check:arch     # module boundaries, provider SDK isolation, statuses only in *.state-machine.ts
+pnpm typecheck
+pnpm test           # api tests run against real Postgres and Redis via Testcontainers (Docker required)
+pnpm build && node scripts/bundle-budget.mjs apps/web   # 170 KB gzipped JS per traveller route
+```
+
+## Rules that the checks enforce
+
+- Every state change, its `AuditLog` row and its `OutboxEvent` row are written in one transaction. Use `AuditService.record(tx, …)` and `OutboxService.write(tx, …)`.
+- Statuses change only in `*.state-machine.ts` files.
+- A context imports another context only through its `index.ts`.
+- Only `src/integrations/` imports provider SDKs.
+- Money is `BigInt` kobo with a currency; the API returns it as a string.
+- Never log OTPs, tokens, passport numbers or NIN (redaction is tested).
+
+## Deploying
+
+See [infra/terraform/README.md](infra/terraform/README.md). Staging deploys automatically after CI passes on `main` once the deploy role variables are set.

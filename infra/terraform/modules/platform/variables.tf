@@ -1,0 +1,101 @@
+variable "env" {
+  description = "Environment name: staging or production."
+  type        = string
+}
+
+variable "region" {
+  description = "AWS region (ADR-008: eu-west-1 or af-south-1)."
+  type        = string
+}
+
+variable "vpc_cidr" {
+  type    = string
+  default = "10.20.0.0/16"
+}
+
+variable "single_nat_gateway" {
+  description = "One NAT gateway (cheaper, staging) or one per AZ (production)."
+  type        = bool
+  default     = true
+}
+
+variable "db_instance_class" {
+  type    = string
+  default = "db.t4g.small"
+}
+
+variable "db_multi_az" {
+  description = "TRD 14.2: Multi-AZ in production."
+  type        = bool
+  default     = false
+}
+
+variable "db_allocated_storage" {
+  type    = number
+  default = 20
+}
+
+variable "redis_node_type" {
+  type    = string
+  default = "cache.t4g.micro"
+}
+
+variable "api_image" {
+  description = "Full image URI for api and worker (same image). Deploys replace the tag."
+  type        = string
+  default     = ""
+}
+
+variable "api_desired_count" {
+  description = "TRD 14.2: api runs 2 tasks minimum."
+  type        = number
+  default     = 2
+}
+
+variable "api_max_count" {
+  type    = number
+  default = 6
+}
+
+variable "worker_desired_count" {
+  type    = number
+  default = 1
+}
+
+variable "certificate_arn" {
+  description = "ACM certificate for api.<domain>. Empty serves HTTP only (bootstrap before DNS exists)."
+  type        = string
+  default     = ""
+}
+
+variable "web_origin" {
+  description = "Web app origin for CORS, e.g. https://staging.hajjly.com"
+  type        = string
+}
+
+variable "cookie_domain" {
+  description = "Cookie scope shared by web and api, e.g. .staging.hajjly.com"
+  type        = string
+}
+
+variable "deletion_protection" {
+  type    = bool
+  default = true
+}
+
+variable "tags" {
+  type    = map(string)
+  default = {}
+}
+
+variable "github_repository" {
+  description = "owner/repo allowed to deploy via GitHub OIDC (no long-lived AWS keys). Empty disables."
+  type        = string
+  default     = ""
+}
+
+variable "github_deploy_ref" {
+  description = "Git ref allowed to deploy, e.g. refs/heads/main for staging or refs/tags/v* for production."
+  type        = string
+  default     = "refs/heads/main"
+}

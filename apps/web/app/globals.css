@@ -1,0 +1,31 @@
+@import 'tailwindcss';
+@source '../../../packages/ui/src';
+
+/* Calm, editorial, trustworthy (TRD 12.3). Contrast checked against WCAG AA. */
+@theme {
+  --color-ink: #1c2421;
+  --color-pine: #1f5a45;
+  --color-pine-700: #17473a;
+  --color-clay: #a63d2a;
+  --color-sand-50: #fbf8f2;
+  --color-sand-100: #f3ede2;
+  --color-sand-200: #e7dccb;
+  --color-gold: #b08a3e;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-fraunces), ui-serif, Georgia, serif;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  @apply bg-sand-50 font-sans text-ink antialiased;
+}
+
+h1,
+h2,
+h3 {
+  @apply font-serif tracking-tight;
+}

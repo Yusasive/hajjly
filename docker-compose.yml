@@ -1,0 +1,41 @@
+# Local development stack. Matches TRD 14.1 (local environment).
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hajjly
+      POSTGRES_PASSWORD: hajjly
+      POSTGRES_DB: hajjly
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hajjly"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6380:6379"
+    volumes:
+      - redisdata:/data
+
+  localstack:
+    image: localstack/localstack:3
+    environment:
+      SERVICES: s3,kms
+    ports:
+      - "4566:4566"
+
+  mailhog:
+    image: mailhog/mailhog:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+volumes:
+  pgdata:
+  redisdata:

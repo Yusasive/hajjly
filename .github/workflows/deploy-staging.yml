@@ -1,0 +1,98 @@
+# TRD 14.3 step 2: after CI passes on main, build the image, run migrations,
+# then roll the api and worker services. Uses GitHub OIDC (no AWS keys stored).
+#
+# Repository variables (Settings > Variables > Actions):
+#   STAGING_AWS_REGION        e.g. eu-west-1
+#   STAGING_DEPLOY_ROLE_ARN   terraform output platform.deploy_role_arn
+#   STAGING_ECR_REPOSITORY    terraform output platform.ecr_repository_url
+#   STAGING_PRIVATE_SUBNETS   comma-separated, terraform output platform.private_subnets
+#   STAGING_WORKER_SG         terraform output platform.worker_security_group
+#   STAGING_API_URL           e.g. https://api.staging.hajjly.com (or the ALB URL before DNS)
+# The job is skipped until STAGING_DEPLOY_ROLE_ARN is set.
+# The web app deploys through Vercel's Git integration (pinned to the API region).
+name: Deploy staging
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  CLUSTER: hajjly-staging
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && vars.STAGING_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.STAGING_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.STAGING_AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image (ARM64, tagged with the commit)
+        id: image
+        run: |
+          IMAGE="${{ vars.STAGING_ECR_REPOSITORY }}:${{ github.event.workflow_run.head_sha }}"
+          docker buildx build --platform linux/arm64 -f apps/api/Dockerfile -t "$IMAGE" --push .
+          echo "uri=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Render task definitions with the new image
+        run: |
+          for svc in migrate api worker; do
+            aws ecs describe-task-definition --task-definition "$CLUSTER-$svc" --query taskDefinition \
+              | jq --arg img "${{ steps.image.outputs.uri }}" \
+                  'del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy)
+                   | .containerDefinitions[0].image = $img' > "td-$svc.json"
+          done
+
+      # Migrations are expand-then-contract (TRD 14.3), so they run before the new code.
+      - name: Run database migrations
+        run: |
+          ARN=$(aws ecs register-task-definition --cli-input-json file://td-migrate.json --query taskDefinition.taskDefinitionArn --output text)
+          TASK=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE --task-definition "$ARN" \
+            --network-configuration "awsvpcConfiguration={subnets=[${{ vars.STAGING_PRIVATE_SUBNETS }}],securityGroups=[${{ vars.STAGING_WORKER_SG }}],assignPublicIp=DISABLED}" \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"
+          CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" --query 'tasks[0].containers[0].exitCode' --output text)
+          echo "Migration exit code: $CODE"
+          test "$CODE" = "0"
+
+      - name: Deploy api
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: td-api.json
+          service: api
+          cluster: ${{ env.CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Deploy worker
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: td-worker.json
+          service: worker
+          cluster: ${{ env.CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Smoke test
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 "${{ vars.STAGING_API_URL }}/api/v1/health"

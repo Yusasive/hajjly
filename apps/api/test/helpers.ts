@@ -1,0 +1,131 @@
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import Redis from 'ioredis';
+import request, { Response } from 'supertest';
+import { AppModule } from '../src/app.module';
+import { configureHttp } from '../src/bootstrap';
+import { EMAIL_PROVIDER, EmailMessage } from '../src/integrations/email/email.provider';
+import { SMS_PROVIDER, SmsMessage } from '../src/integrations/sms/sms.provider';
+import { REDIS } from '../src/platform/redis/redis.module';
+import { FieldCipher } from '../src/platform/crypto/field-cipher';
+import { PrismaService } from '../src/platform/prisma/prisma.service';
+import { base32Decode, generateTotpSecret, hotp, totpStep } from '../src/modules/identity/auth/totp';
+
+/** Captures outgoing messages instead of sending them. */
+export class FakeOutbox {
+  sms: SmsMessage[] = [];
+  email: EmailMessage[] = [];
+
+  lastCodeFor(identifier: string): string {
+    const all = [...this.sms.filter((m) => m.to === identifier).map((m) => m.body), ...this.email.filter((m) => m.to === identifier).map((m) => m.text)];
+    const match = all.at(-1)?.match(/code is (\d{6})/);
+    if (!match?.[1]) throw new Error(`No code sent to ${identifier}`);
+    return match[1];
+  }
+}
+
+export async function createTestApp(): Promise<{ app: INestApplication; messages: FakeOutbox; redis: Redis }> {
+  const messages = new FakeOutbox();
+  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(SMS_PROVIDER)
+    .useValue({ send: async (m: SmsMessage) => (messages.sms.push(m), {}) })
+    .overrideProvider(EMAIL_PROVIDER)
+    .useValue({ send: async (m: EmailMessage) => (messages.email.push(m), {}) })
+    .compile();
+  const app = moduleRef.createNestApplication({ logger: false });
+  configureHttp(app);
+  await app.init();
+  return { app, messages, redis: app.get(REDIS) };
+}
+
+/** A unique valid Nigerian mobile number per call, so tests never collide. */
+let seq = Math.floor(Math.random() * 1_000_000);
+export const uniquePhone = () => `+23480${String(++seq).padStart(8, '0')}`;
+
+/** Reads a cookie value from a response's Set-Cookie headers. */
+export function cookieFrom(res: Response, name: string): string | undefined {
+  const raw = res.headers['set-cookie'] as unknown as string[] | undefined;
+  const line = raw?.find((c) => c.startsWith(`${name}=`));
+  return line?.split(';')[0]?.slice(name.length + 1) || undefined;
+}
+
+/**
+ * A browser-like client: keeps cookies and echoes the CSRF cookie in the header,
+ * as the web app does.
+ */
+export class Client {
+  readonly agent: ReturnType<typeof request.agent>;
+  csrf = '';
+
+  /** Each client gets its own IP so per-IP rate limits behave as they would for real users. */
+  readonly ip = `10.${rand()}.${rand()}.${rand()}`;
+
+  constructor(app: INestApplication) {
+    this.agent = request.agent(app.getHttpServer());
+  }
+
+  async init(): Promise<this> {
+    const res = await this.agent.get('/api/v1/auth/csrf').set('x-forwarded-for', this.ip);
+    this.csrf = res.body.csrfToken;
+    return this;
+  }
+
+  private track(res: Response): Response {
+    this.csrf = cookieFrom(res, 'hj_csrf') ?? this.csrf;
+    return res;
+  }
+
+  get(path: string) {
+    return this.agent.get(`/api/v1${path}`).set('x-forwarded-for', this.ip);
+  }
+
+  async post(path: string, body?: object): Promise<Response> {
+    return this.track(await this.agent.post(`/api/v1${path}`).set('x-forwarded-for', this.ip).set('x-csrf-token', this.csrf).send(body ?? {}));
+  }
+
+  async patch(path: string, body?: object): Promise<Response> {
+    return this.track(await this.agent.patch(`/api/v1${path}`).set('x-forwarded-for', this.ip).set('x-csrf-token', this.csrf).send(body ?? {}));
+  }
+
+  /** Requests and verifies an OTP. Returns the verify response. */
+  async signIn(messages: FakeOutbox, phone = uniquePhone()): Promise<Response> {
+    await this.post('/auth/otp/request', { channel: 'PHONE', identifier: phone });
+    return this.post('/auth/otp/verify', { channel: 'PHONE', identifier: phone, code: messages.lastCodeFor(phone) });
+  }
+}
+
+function rand(): number {
+  return Math.floor(Math.random() * 250) + 1;
+}
+
+/** Current TOTP code for a base32 secret, optionally offset by whole steps. */
+export function totpNow(secret: string, offsetSteps = 0): string {
+  return hotp(base32Decode(secret), totpStep(Date.now()) + offsetSteps);
+}
+
+let emailSeq = 0;
+export const uniqueEmail = (prefix: string) => `${prefix}.${Date.now()}.${++emailSeq}@example.com`;
+
+/**
+ * Creates a staff or operator user with MFA already enrolled and signs them in
+ * through the real email-code and TOTP flow. Returns the signed-in client.
+ */
+export async function signInStaff(
+  app: INestApplication,
+  messages: FakeOutbox,
+  opts: { role: 'ADMIN' | 'AGENT' | 'OPERATOR'; operatorId?: string; email?: string },
+): Promise<{ client: Client; userId: string; secret: string }> {
+  const prisma = app.get(PrismaService);
+  const secret = generateTotpSecret();
+  const email = opts.email ?? uniqueEmail(opts.role.toLowerCase());
+  const user = await prisma.user.create({
+    data: { email, role: opts.role, operatorId: opts.operatorId ?? null, firstName: 'Test', lastName: opts.role, emailVerified: true, onboardedAt: new Date(), mfaSecret: app.get(FieldCipher).encrypt(secret) },
+  });
+  const client = await new Client(app).init();
+  await client.post('/auth/otp/request', { channel: 'EMAIL', identifier: email });
+  const challenge = await client.post('/auth/otp/verify', { channel: 'EMAIL', identifier: email, code: messages.lastCodeFor(email) });
+  if (challenge.body.kind !== 'MFA_REQUIRED') throw new Error(`Expected MFA challenge, got ${JSON.stringify(challenge.body)}`);
+  const session = await client.post('/auth/mfa/verify', { mfaToken: challenge.body.mfaToken, code: totpNow(secret) });
+  if (session.status !== 200) throw new Error(`MFA failed: ${JSON.stringify(session.body)}`);
+  return { client, userId: user.id, secret };
+}
