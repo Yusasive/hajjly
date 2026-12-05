@@ -5,6 +5,7 @@ import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis'
 import Redis from 'ioredis';
 import { HealthController } from './health/health.controller';
 import { IntegrationsModule } from './integrations/integrations.module';
+import { BookingModule } from './modules/booking';
 import { CatalogueModule } from './modules/catalogue';
 import { AuthGuard, CsrfGuard, IdentityModule, RolesGuard } from './modules/identity';
 import { RequestContextMiddleware } from './platform/context/request-context.middleware';
@@ -26,6 +27,7 @@ import { REDIS } from './platform/redis/redis.module';
     }),
     IdentityModule,
     CatalogueModule,
+    BookingModule,
   ],
   controllers: [HealthController],
   providers: [

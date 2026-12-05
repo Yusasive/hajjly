@@ -10,6 +10,7 @@ export default function StaffLayout({ children }: { children: ReactNode }) {
       title="Hajjly staff"
       nav={[
         { href: '/staff/cohorts', label: 'Cohorts' },
+        { href: '/staff/applications', label: 'Applications' },
         { href: '/staff/operators', label: 'Operators' },
         { href: '/staff/packages', label: 'Packages' },
         { href: '/staff/team', label: 'Team', roles: ['ADMIN'] },

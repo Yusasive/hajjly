@@ -1,6 +1,6 @@
 # Hajjly: Technical Requirements Document
 
-**Version:** 1.3
+**Version:** 1.4
 **Date:** 4 December 2026
 **Owner:** Yusuf Abdullahi Temidayo
 **Status:** Draft for engineering review
@@ -18,6 +18,15 @@
 - Operators cannot edit a package once a published cohort uses it; admins can, and each edit bumps the version that new bookings record.
 - Cohorts gain DRAFT → CANCELLED for proposals that will not run. Cancelling a published cohort waits for the refund flow (M6).
 - Every route must declare `@Public()` or `@Roles()`; a test fails CI otherwise, and the roles guard denies undeclared routes.
+
+**Changes in 1.4 (from building M3):**
+- Travellers must complete their profile and accept the current privacy notice before reserving or applying (422 `PRECONDITION_FAILED`, with `details.next = /onboarding`).
+- A declined application keeps its booking as `CANCELLED` with reason `APPLICATION_DECLINED`, rather than deleting it (5.1 said "no booking kept"), so the history stays auditable. Withdrawals likewise mark the application `WITHDRAWN` and the booking `CANCELLED`.
+- People can apply to a community cohort that is `FULL`; approval then waitlists them until a seat frees.
+- One application per traveller per cohort (the existing unique index). Re-applying after a decline or withdrawal is not supported yet.
+- Price, fee, refund schedule and terms version are copied at application time and copied again at approval, so the traveller pays what was current when their seat was held.
+- Expiry and reminder jobs are scheduled by the worker from the `booking.held` outbox event, not by the API. Reminders are recorded as `booking.hold_reminder` events for the notifications pipeline (M6). If Redis loses a reminder job it is not re-created; expiry is always covered by the Postgres-only sweeper.
+- Cohort seat counts change only through `CohortSeats` (Catalogue), called inside the booking transaction; booking statuses only through `BookingStateMachine`.
 
 ---
 

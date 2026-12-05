@@ -3,11 +3,12 @@
 import { COMMUNITY_TAGS, CONSENT_VERSIONS, type CommunityTag, type MeResponse } from '@hajjly/shared';
 import { Button, Card, Field, Notice } from '@hajjly/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { api } from '@/lib/api';
 import { applyServerErrors } from '@/lib/form-errors';
+import { safeNext } from '@/lib/routing';
 import { meQueryKey, useMe } from '@/lib/session';
 
 interface ProfileForm {
@@ -31,6 +32,7 @@ const COMMUNITY_LABELS: Record<CommunityTag, string> = {
 
 export function OnboardingForm() {
   const router = useRouter();
+  const next = safeNext(useSearchParams().get('next'));
   const queryClient = useQueryClient();
   const me = useMe();
   const [privacy, setPrivacy] = useState(false);
@@ -70,7 +72,7 @@ export function OnboardingForm() {
       await api<MeResponse>('/me/consents', { method: 'POST', body: { type: 'PRIVACY_NOTICE', version: CONSENT_VERSIONS.PRIVACY_NOTICE, granted: true } });
       const updated = await api<MeResponse>('/me/consents', { method: 'POST', body: { type: 'ANALYTICS', version: CONSENT_VERSIONS.ANALYTICS, granted: analytics } });
       queryClient.setQueryData(meQueryKey, updated);
-      router.replace('/account');
+      router.replace(next ?? '/account');
     } catch (err) {
       setError(applyServerErrors(err, form.setError, PROFILE_FIELDS));
     }

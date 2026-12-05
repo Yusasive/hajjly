@@ -9,3 +9,5 @@ export * from './schemas/common';
 export * from './schemas/operator';
 export * from './schemas/package';
 export * from './schemas/cohort';
+export * from './schemas/booking';
+export * from './catalogue-defaults';

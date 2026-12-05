@@ -11,6 +11,14 @@ const tones: Record<string, string> = {
   COMPLETED: 'bg-ink/10 text-ink',
   CANCELLED: 'bg-clay/10 text-clay',
   SUSPENDED: 'bg-clay/10 text-clay',
+  HELD: 'bg-gold/15 text-[#7a5d22]',
+  PAID: 'bg-pine text-sand-50',
+  EXPIRED: 'bg-ink/10 text-ink/70',
+  WAITLISTED: 'bg-sand-200 text-ink/80',
+  APPROVED: 'bg-pine/10 text-pine',
+  DECLINED: 'bg-clay/10 text-clay',
+  WITHDRAWN: 'bg-ink/10 text-ink/70',
+  TRANSFERRED: 'bg-ink/10 text-ink',
 };
 
 export function StatusBadge({ status }: { status: string }) {

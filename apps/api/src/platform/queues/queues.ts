@@ -3,6 +3,7 @@ import type { ConnectionOptions } from 'bullmq';
 /** Queue names (Architecture Section 8). Later milestones add their queues here. */
 export const QUEUES = {
   DOMAIN_EVENTS: 'domain-events',
+  BOOKING_TIMERS: 'booking-timers',
 } as const;
 
 export function bullConnection(redisUrl: string): ConnectionOptions {

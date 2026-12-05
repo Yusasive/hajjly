@@ -27,6 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               </Link>
               <nav className="flex items-center gap-5 text-sm font-medium text-ink/70">
                 <Link href="/cohorts" className="hover:text-ink">Cohorts</Link>
+                <Link href="/bookings" className="hover:text-ink">Bookings</Link>
                 <Link href="/account" className="hover:text-ink">Account</Link>
               </nav>
             </div>

@@ -43,7 +43,10 @@ export default function AccountPage() {
           <dt className="text-ink/60">City</dt>
           <dd>{me.data.city ?? '—'}</dd>
         </dl>
-        <a href="/cohorts" className="rounded-xl bg-sand-100 p-4 text-sm font-medium text-pine hover:bg-sand-200">Browse cohorts →</a>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <a href="/bookings" className="rounded-xl bg-sand-100 p-4 text-sm font-medium text-pine hover:bg-sand-200">My bookings →</a>
+          <a href="/cohorts" className="rounded-xl bg-sand-100 p-4 text-sm font-medium text-pine hover:bg-sand-200">Browse cohorts →</a>
+        </div>
         <Button variant="secondary" onClick={signOut}>
           Sign out
         </Button>

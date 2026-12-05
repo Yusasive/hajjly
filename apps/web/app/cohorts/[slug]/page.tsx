@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { SimpleMarkdown } from '@/components/simple-markdown';
 import { communityLabel, formatDate, formatDateTime, money, nights } from '@/lib/format';
 import { serverGet } from '@/lib/server-api';
+import { BookAction } from './book-action';
 import { SeatsLeft } from './seats-left';
 
 export const revalidate = 60;
@@ -99,10 +100,12 @@ export default async function CohortPage({ params }: Params) {
             <li>Seats are held for {cohort.holdHours} hours while you pay</li>
           </ul>
 
-          <button disabled className="mt-6 min-h-12 w-full rounded-xl bg-pine/50 px-5 font-medium text-sand-50" aria-describedby="soon">
-            {cohort.access === 'APPLICATION' ? 'Apply for a seat' : 'Reserve a seat'}
-          </button>
-          <p id="soon" className="mt-2 text-center text-xs text-ink/60">{bookable ? 'Reservations open soon.' : 'Not taking reservations.'}</p>
+          <div className="mt-6">
+            <BookAction cohortId={cohort.id} slug={cohort.slug} access={cohort.access} bookable={bookable || (cohort.access === 'APPLICATION' && cohort.status === 'FULL')} />
+          </div>
+          <p className="mt-2 text-center text-xs text-ink/60">
+            {cohort.access === 'APPLICATION' ? 'Hajjly reviews each application. You pay only once a seat is held for you.' : `Reserving holds your seat for ${cohort.holdHours} hours while you pay.`}
+          </p>
         </div>
       </aside>
     </article>

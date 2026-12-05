@@ -3,7 +3,7 @@
 import { normaliseNigerianPhone, type MfaChallenge, type OtpChannel, type OtpRequestResult, type SignInResult } from '@hajjly/shared';
 import { Button, Card, Field, Notice } from '@hajjly/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { api, ApiClientError } from '@/lib/api';
@@ -117,6 +117,7 @@ function CodeStep({
   onMfa: (challenge: MfaChallenge) => void;
 }) {
   const router = useRouter();
+  const next = useSearchParams().get('next');
   const queryClient = useQueryClient();
   const [code, setCode] = useState('');
   const [error, setError] = useState<string>();
@@ -139,7 +140,7 @@ function CodeStep({
         return;
       }
       queryClient.setQueryData(meQueryKey, result.user);
-      router.replace(homeFor(result.user, result.needsOnboarding));
+      router.replace(homeFor(result.user, result.needsOnboarding, next));
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Something went wrong.');
       setSubmitting(false);

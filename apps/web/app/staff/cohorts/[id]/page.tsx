@@ -1,13 +1,15 @@
 'use client';
 
-import type { CohortAdminView, PackageView } from '@hajjly/shared';
+import type { CohortAdminView, CohortBookingRow, PackageView } from '@hajjly/shared';
 import { Button, Field, Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { Blockers, CohortFacts } from '@/components/console/cohort-facts';
-import { PageHeader } from '@/components/console/shell';
+import { PageHeader, Table } from '@/components/console/shell';
+import { StatusBadge } from '@/components/status-badge';
+import { formatDateTime } from '@/lib/format';
 import { CohortForm } from '@/components/forms/cohort-form';
 import { api, ApiClientError } from '@/lib/api';
 import { useIsAdmin } from '@/lib/use-role';
@@ -70,6 +72,8 @@ export default function StaffCohort() {
           </section>
         )}
 
+        {c.status !== 'DRAFT' && <CohortBookings cohortId={c.id} />}
+
         {isAdmin && c.status !== 'DRAFT' && c.status !== 'CANCELLED' && <LiveEdits cohort={c} onSaved={(v) => queryClient.setQueryData(key, v)} />}
       </div>
     </>
@@ -102,5 +106,25 @@ function LiveEdits({ cohort, onSaved }: { cohort: CohortAdminView; onSaved: (v: 
       {msg && <Notice>{msg}</Notice>}
       <Button type="submit">Save</Button>
     </form>
+  );
+}
+
+function CohortBookings({ cohortId }: { cohortId: string }) {
+  const rows = useQuery({ queryKey: ['staff', 'cohort-bookings', cohortId], queryFn: () => api<CohortBookingRow[]>(`/staff/cohorts/${cohortId}/bookings`), refetchInterval: 30_000 });
+  return (
+    <section>
+      <h2 className="mb-3 text-xl font-semibold">Bookings</h2>
+      <Table head={['Reference', 'Traveller', 'Contact', 'Status', 'Hold ends']} empty={rows.data?.length === 0}>
+        {rows.data?.map((r) => (
+          <tr key={r.id}>
+            <td className="px-4 py-3 font-mono text-xs">{r.reference}</td>
+            <td className="px-4 py-3">{r.traveller.name}</td>
+            <td className="px-4 py-3">{r.traveller.email ?? r.traveller.phone}</td>
+            <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
+            <td className="px-4 py-3">{r.status === 'HELD' && r.holdExpiresAt ? formatDateTime(r.holdExpiresAt) : '—'}</td>
+          </tr>
+        ))}
+      </Table>
+    </section>
   );
 }

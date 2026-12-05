@@ -239,6 +239,7 @@ model Application {
   booking Booking?
 
   @@unique([cohortId, userId])
+  @@index([status, createdAt])
 }
 
 model Booking {

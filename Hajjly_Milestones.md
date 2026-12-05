@@ -111,6 +111,8 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 
 ### M3. Booking engine (sprint 3, ends week 6)
 
+**Status (5 Dec 2026):** built and tested locally. All four exit criteria pass in automated tests (`test/booking.e2e.spec.ts`): 50 parallel reservations for 3 seats give exactly 3 holds; the sweeper expires holds with Redis unreachable; one active booking per cohort; sign-up to decision end to end. Still to do outside the code: submit the WhatsApp utility templates to Meta (needs the WhatsApp Business account).
+
 **Scope**
 - Reserve a seat on an Open cohort with the atomic conditional update (TRD 6.1). Price, fee, refund schedule and terms version copied onto the booking.
 - Apply to a community cohort; agent approves, declines or waitlists. Approval only succeeds if a seat is free, otherwise waitlist.
