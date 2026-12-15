@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma, type User } from '@prisma/client';
-import { CONSENT_VERSIONS, type MeResponse, type OtpChannel, type RecordConsent } from '@hajjly/shared';
+import { CONSENT_VERSIONS, type ConsentType, type MeResponse, type OtpChannel, type RecordConsent } from '@hajjly/shared';
 import type { z } from 'zod';
 import type { updateProfileSchema } from '@hajjly/shared';
 import { AuditService } from '../../../platform/audit/audit.service';
@@ -105,6 +105,12 @@ export class UsersService {
       }
     });
     return this.getMe(userId);
+  }
+
+  /** True when the user's latest answer for this consent is "granted" at the current version. */
+  async hasCurrentConsent(userId: string, type: ConsentType): Promise<boolean> {
+    const latest = await this.prisma.consent.findFirst({ where: { userId, type }, orderBy: { createdAt: 'desc' } });
+    return !!latest?.granted && latest.version === CONSENT_VERSIONS[type];
   }
 
   async recordConsent(userId: string, consent: RecordConsent): Promise<MeResponse> {

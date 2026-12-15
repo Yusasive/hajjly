@@ -25,9 +25,12 @@ export class FakeOutbox {
   }
 }
 
-/** In-memory stand-in for S3. */
+/** In-memory stand-in for S3, including multipart uploads. Tests "upload" with put() and putPart(). */
 export class MemoryStorage {
   readonly objects = new Map<string, { body: Buffer; contentType: string }>();
+  readonly uploads = new Map<string, { bucket: string; key: string; contentType: string; parts: Map<number, Buffer> }>();
+  private uploadSeq = 0;
+
   async put(bucket: string, key: string, body: Buffer, contentType: string) {
     this.objects.set(`${bucket}/${key}`, { body, contentType });
   }
@@ -36,8 +39,47 @@ export class MemoryStorage {
     if (!o) throw new Error('NoSuchKey');
     return o.body;
   }
+  async head(bucket: string, key: string) {
+    const o = this.objects.get(`${bucket}/${key}`);
+    return o ? { size: o.body.length, contentType: o.contentType } : null;
+  }
+  async delete(bucket: string, key: string) {
+    this.objects.delete(`${bucket}/${key}`);
+  }
   async presignGet(bucket: string, key: string, ttl: number) {
     return `https://files.test/${bucket}/${key}?ttl=${ttl}`;
+  }
+  async presignPost(bucket: string, key: string, opts: { contentType: string; maxBytes: number; ttlSeconds: number }) {
+    return { url: `https://files.test/${bucket}`, fields: { key, 'Content-Type': opts.contentType, 'x-max-bytes': String(opts.maxBytes) } };
+  }
+  async createMultipart(bucket: string, key: string, contentType: string) {
+    const id = `upload-${++this.uploadSeq}`;
+    this.uploads.set(id, { bucket, key, contentType, parts: new Map() });
+    return id;
+  }
+  async presignPart(bucket: string, key: string, uploadId: string, partNumber: number, ttl: number) {
+    return `https://files.test/${bucket}/${key}?uploadId=${uploadId}&partNumber=${partNumber}&ttl=${ttl}`;
+  }
+  async listParts(_bucket: string, _key: string, uploadId: string) {
+    const u = this.uploads.get(uploadId);
+    if (!u) throw new Error('NoSuchUpload');
+    return [...u.parts.entries()].map(([partNumber, b]) => ({ partNumber, size: b.length, etag: `"etag-${partNumber}"` }));
+  }
+  async completeMultipart(bucket: string, key: string, uploadId: string, parts: { partNumber: number }[]) {
+    const u = this.uploads.get(uploadId);
+    if (!u) throw new Error('NoSuchUpload');
+    const body = Buffer.concat([...parts].sort((a, b) => a.partNumber - b.partNumber).map((p) => u.parts.get(p.partNumber)!));
+    this.objects.set(`${bucket}/${key}`, { body, contentType: u.contentType });
+    this.uploads.delete(uploadId);
+  }
+  async abortMultipart(_bucket: string, _key: string, uploadId: string) {
+    this.uploads.delete(uploadId);
+  }
+  /** What a browser PUT to a presigned part URL does. */
+  putPart(uploadId: string, partNumber: number, body: Buffer) {
+    const u = this.uploads.get(uploadId);
+    if (!u) throw new Error('NoSuchUpload');
+    u.parts.set(partNumber, body);
   }
 }
 
@@ -101,6 +143,10 @@ export class Client {
 
   async post(path: string, body?: object): Promise<Response> {
     return this.track(await this.agent.post(`/api/v1${path}`).set('x-forwarded-for', this.ip).set('x-csrf-token', this.csrf).send(body ?? {}));
+  }
+
+  async put(path: string, body?: object): Promise<Response> {
+    return this.track(await this.agent.put(`/api/v1${path}`).set('x-forwarded-for', this.ip).set('x-csrf-token', this.csrf).send(body ?? {}));
   }
 
   async patch(path: string, body?: object): Promise<Response> {

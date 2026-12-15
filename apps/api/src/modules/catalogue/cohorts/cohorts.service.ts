@@ -237,6 +237,17 @@ export class CohortsService {
   }
 
   /** Live seat count, never cached (TRD 12.2: pages are cached, seats are fetched fresh). */
+  /** T-10: the decrypted group invite link. Callers decide who may see it (PAID travellers only). */
+  async groupInviteUrl(id: string): Promise<string | null> {
+    const c = await this.prisma.cohort.findUnique({ where: { id }, select: { groupInviteUrl: true } });
+    return c?.groupInviteUrl ? this.cipher.decrypt(c.groupInviteUrl) : null;
+  }
+
+  /** Completed cohorts and their return dates (document retention, TRD 8.3). */
+  completed(): Promise<{ id: string; returnDate: Date }[]> {
+    return this.prisma.cohort.findMany({ where: { status: 'COMPLETED' }, select: { id: true, returnDate: true } });
+  }
+
   async seats(id: string): Promise<SeatCount> {
     const c = await this.prisma.cohort.findUnique({ where: { id }, select: { id: true, status: true, capacity: true, seatsTaken: true } });
     if (!c || c.status === 'DRAFT') throw ApiError.notFound('Cohort not found.');

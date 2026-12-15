@@ -5,6 +5,7 @@ export const QUEUES = {
   DOMAIN_EVENTS: 'domain-events',
   BOOKING_TIMERS: 'booking-timers',
   PAYMENT_WEBHOOKS: 'payment-webhooks',
+  DOCUMENT_SCANS: 'document-scans',
 } as const;
 
 export function bullConnection(redisUrl: string): ConnectionOptions {

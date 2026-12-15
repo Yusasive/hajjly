@@ -11,7 +11,7 @@ import { PageHeader, Table } from '@/components/console/shell';
 import { StatusBadge } from '@/components/status-badge';
 import { formatDateTime } from '@/lib/format';
 import { CohortForm } from '@/components/forms/cohort-form';
-import { api, ApiClientError } from '@/lib/api';
+import { api, ApiClientError, downloadFile } from '@/lib/api';
 import { useIsAdmin } from '@/lib/use-role';
 
 export default function StaffCohort() {
@@ -115,7 +115,16 @@ function CohortBookings({ cohortId, isAdmin }: { cohortId: string; isAdmin: bool
   const [offlineFor, setOfflineFor] = useState<CohortBookingRow>();
   return (
     <section>
-      <h2 className="mb-3 text-xl font-semibold">Bookings</h2>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl font-semibold">Bookings</h2>
+        <button
+          type="button"
+          className="text-sm font-medium text-pine underline"
+          onClick={() => downloadFile(`/staff/cohorts/${cohortId}/manifest`, 'manifest.csv').catch((err: Error) => alert(err.message))}
+        >
+          Download manifest (CSV)
+        </button>
+      </div>
       {offlineFor && (
         <OfflinePayment
           row={offlineFor}
@@ -130,7 +139,7 @@ function CohortBookings({ cohortId, isAdmin }: { cohortId: string; isAdmin: bool
         {rows.data?.map((r) => (
           <tr key={r.id}>
             <td className="px-4 py-3 font-mono text-xs">{r.reference}</td>
-            <td className="px-4 py-3">{r.traveller.name}</td>
+            <td className="px-4 py-3">{r.status === 'PAID' ? <Link href={`/staff/bookings/${r.id}`} className="font-medium text-pine underline">{r.traveller.name}</Link> : r.traveller.name}</td>
             <td className="px-4 py-3">{r.traveller.email ?? r.traveller.phone}</td>
             <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
             <td className="px-4 py-3">{r.status === 'HELD' && r.holdExpiresAt ? formatDateTime(r.holdExpiresAt) : '—'}</td>

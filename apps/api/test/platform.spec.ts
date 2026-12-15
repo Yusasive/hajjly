@@ -55,8 +55,12 @@ describe('Platform guarantees (M1)', () => {
       expect(row.publishedAt).toBeNull();
 
       // Later, a separate worker process runs the relay.
+      // Earlier suites may have left unpublished events, and batches go oldest first,
+      // so drain the backlog as the relay's polling would.
       const r = relay();
-      expect(await r.publishBatch()).toBeGreaterThanOrEqual(1);
+      let published = 0;
+      for (let n = await r.publishBatch(); n > 0; n = await r.publishBatch()) published += n;
+      expect(published).toBeGreaterThanOrEqual(1);
       await r.onApplicationShutdown();
 
       const job = await queue.getJob(`outbox-${row.id}`);

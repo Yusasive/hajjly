@@ -78,6 +78,7 @@ enum RefundStatus {
 }
 
 enum DocumentStatus {
+  UPLOADING // upload URL issued, file not confirmed yet
   RECEIVED
   UNDER_REVIEW
   APPROVED
@@ -267,6 +268,10 @@ model Booking {
   transferredToId        String?       @db.Uuid
   currentStage           Stage?
   assignedAgentId        String?       @db.Uuid
+  operatorDecision       String? // O-05: CONFIRMED or REJECTED by the operator
+  operatorDecisionReason String?
+  operatorDecidedAt      DateTime?
+  operatorDecidedById    String?       @db.Uuid
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt
 
@@ -277,6 +282,7 @@ model Booking {
 
   @@index([cohortId, status])
   @@index([status, holdExpiresAt])
+  @@index([currentStage])
 }
 
 // ---------------------------------------------------------------- Money
@@ -372,15 +378,20 @@ model Document {
   id              String         @id @default(uuid(7)) @db.Uuid
   bookingId       String         @db.Uuid
   booking         Booking        @relation(fields: [bookingId], references: [id])
-  type            String // PASSPORT, PHOTO, YELLOW_FEVER, MENINGITIS, NIN, ...
-  fileKey         String? // S3 key, null after deletion
-  mimeType        String
-  sizeBytes       Int
-  sha256          String
-  status          DocumentStatus @default(RECEIVED)
+  type            String // checklist item type: PASSPORT, PHOTO, YELLOW_FEVER, MENINGITIS, NIN, NEXT_OF_KIN, ...
+  fileKey         String? // S3 key; null for form items and after deletion
+  fileName        String? // original name, shown to the traveller and staff
+  uploadId        String? // S3 multipart upload ID while UPLOADING (files over 5 MB)
+  formData        String? // FORM items (next of kin): field-encrypted JSON
+  mimeType        String?
+  sizeBytes       Int?
+  sha256          String? // declared by the client, checked on completion
+  status          DocumentStatus @default(UPLOADING)
+  scannedAt       DateTime? // malware scan and metadata stripping done; staff and operators can view
   rejectionReason String?
   reviewerId      String?        @db.Uuid
   reviewedAt      DateTime?
+  supersededAt    DateTime? // replaced by a newer upload of the same type
   deleteAfter     DateTime?
   deletedAt       DateTime?
   createdAt       DateTime       @default(now())
@@ -388,16 +399,20 @@ model Document {
 
   @@index([bookingId, type])
   @@index([deleteAfter])
+  @@index([status, createdAt])
 }
 
 model StageEvent {
   id          String   @id @default(uuid(7)) @db.Uuid
   bookingId   String   @db.Uuid
   booking     Booking  @relation(fields: [bookingId], references: [id])
+  fromStage   Stage?
   stage       Stage
   note        String?
-  changedById String   @db.Uuid
+  changedById String?  @db.Uuid // null when the system set it (SUBMITTED)
   createdAt   DateTime @default(now())
+
+  @@index([bookingId, createdAt])
 }
 
 // ---------------------------------------------------------------- Engagement

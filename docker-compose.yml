@@ -32,6 +32,14 @@ services:
     volumes:
       - ./infra/localstack/init-s3.sh:/etc/localstack/init/ready.d/init-s3.sh:ro
 
+  # Optional: real malware scanning. Start with `docker compose --profile scan up -d clamav`
+  # and set MALWARE_SCANNER=clamav in apps/api/.env. First start takes a few minutes.
+  clamav:
+    image: clamav/clamav-debian:1.4 # the Alpine image has no ARM64 build
+    profiles: ["scan"]
+    ports:
+      - "${HAJJLY_CLAMAV_PORT:-3310}:3310"
+
   mailhog:
     image: mailhog/mailhog:latest
     ports:

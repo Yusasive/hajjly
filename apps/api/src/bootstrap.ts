@@ -15,7 +15,7 @@ export function configureHttp(app: INestApplication): void {
   express.disable('x-powered-by');
   app.use(helmet());
   app.use(cookieParser());
-  app.enableCors({ origin: config.WEB_ORIGIN, credentials: true, allowedHeaders: ['content-type', 'x-csrf-token', 'x-request-id', 'idempotency-key', 'authorization'] });
+  app.enableCors({ origin: config.WEB_ORIGIN, credentials: true, allowedHeaders: ['content-type', 'x-csrf-token', 'x-request-id', 'idempotency-key', 'authorization'], exposedHeaders: ['content-disposition'] });
   app.setGlobalPrefix('api/v1');
   app.enableShutdownHooks();
 }

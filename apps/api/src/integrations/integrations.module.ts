@@ -8,6 +8,8 @@ import { TermiiSmsProvider } from './sms/termii-sms.provider';
 import { PAYMENT_PROVIDER } from './payments/payment.provider';
 import { PaystackProvider } from './payments/paystack.provider';
 import { UnconfiguredPaymentProvider } from './payments/unconfigured.provider';
+import { ClamAvScanner } from './scanning/clamav-scanner';
+import { MALWARE_SCANNER, NoopMalwareScanner } from './scanning/malware-scanner';
 import { FILE_STORAGE } from './storage/file-storage';
 import { S3FileStorage } from './storage/s3-file-storage';
 
@@ -38,7 +40,12 @@ import { S3FileStorage } from './storage/s3-file-storage';
       useFactory: (config: AppConfig) =>
         new S3FileStorage({ receipts: config.RECEIPTS_BUCKET, documents: config.DOCUMENTS_BUCKET }, { region: config.AWS_REGION, endpoint: config.S3_ENDPOINT }),
     },
+    {
+      provide: MALWARE_SCANNER,
+      inject: [APP_CONFIG],
+      useFactory: (config: AppConfig) => (config.MALWARE_SCANNER === 'clamav' ? new ClamAvScanner(config.CLAMAV_HOST, config.CLAMAV_PORT) : new NoopMalwareScanner()),
+    },
   ],
-  exports: [EMAIL_PROVIDER, SMS_PROVIDER, PAYMENT_PROVIDER, FILE_STORAGE],
+  exports: [EMAIL_PROVIDER, SMS_PROVIDER, PAYMENT_PROVIDER, FILE_STORAGE, MALWARE_SCANNER],
 })
 export class IntegrationsModule {}

@@ -22,5 +22,8 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...base, NODE_ENV: 'staging', SMS_PROVIDER: 'log', COOKIE_DOMAIN: '.hajjly.com', PAYSTACK_SECRET_KEY: 'sk_test_abc' })).toThrow(/SMS_PROVIDER/);
     expect(() => loadConfig({ ...base, NODE_ENV: 'production', SMS_PROVIDER: 'termii', TERMII_API_KEY: 'k', TERMII_BASE_URL: 'https://v3.api.termii.com', COOKIE_DOMAIN: '.hajjly.com', PAYSTACK_SECRET_KEY: 'sk_test_abc' })).toThrow(/live key/);
     expect(() => loadConfig({ ...base, NODE_ENV: 'staging', SMS_PROVIDER: 'termii', TERMII_API_KEY: 'k', TERMII_BASE_URL: 'https://v3.api.termii.com', COOKIE_DOMAIN: '.hajjly.com' })).toThrow(/PAYSTACK_SECRET_KEY/);
+    const staging = { ...base, NODE_ENV: 'staging', SMS_PROVIDER: 'termii', TERMII_API_KEY: 'k', TERMII_BASE_URL: 'https://v3.api.termii.com', COOKIE_DOMAIN: '.hajjly.com', PAYSTACK_SECRET_KEY: 'sk_test_abc' };
+    expect(() => loadConfig(staging)).toThrow(/MALWARE_SCANNER/);
+    expect(loadConfig({ ...staging, MALWARE_SCANNER: 'clamav' }).MALWARE_SCANNER).toBe('clamav');
   });
 });

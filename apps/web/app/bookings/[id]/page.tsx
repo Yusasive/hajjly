@@ -104,7 +104,7 @@ function BookingPage() {
       <Card className="flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <h2 className="font-sans text-lg font-semibold">What happens next</h2>
-          <StatusBadge status={b.status === 'PENDING_APPROVAL' ? (b.application?.status === 'WAITLISTED' ? 'WAITLISTED' : 'PENDING') : b.status} />
+          <StatusBadge status={b.status === 'PENDING_APPROVAL' ? (b.application?.status === 'WAITLISTED' ? 'WAITLISTED' : 'PENDING') : b.status === 'PAID' && b.stage ? b.stage : b.status} />
         </div>
         {confirming ? <p className="text-lg" aria-live="polite">Confirming your payment with Paystack…</p> : <p className="text-lg">{b.nextAction}</p>}
         {b.status === 'HELD' && b.holdExpiresAt && (
@@ -117,6 +117,11 @@ function BookingPage() {
         {b.status === 'HELD' && (
           <Link href={`/bookings/${id}/pay`} className="inline-flex min-h-12 items-center justify-center rounded-xl bg-pine px-5 font-medium text-sand-50 hover:bg-pine-700">
             Review and pay {money(b.price.total)}
+          </Link>
+        )}
+        {b.status === 'PAID' && (
+          <Link href={`/bookings/${id}/documents`} className="inline-flex min-h-12 items-center justify-center rounded-xl bg-pine px-5 font-medium text-sand-50 hover:bg-pine-700">
+            {b.stage ? 'Documents and progress' : 'Upload your documents'}
           </Link>
         )}
         {b.status === 'PAID' && (

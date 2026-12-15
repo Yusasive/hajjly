@@ -127,7 +127,29 @@ locals {
     { name = "PAYSTACK_FEE_BEARER", value = var.paystack_fee_bearer },
     { name = "RECEIPTS_BUCKET", value = aws_s3_bucket.this["receipts"].bucket },
     { name = "APP_FIELDS_KMS_KEY_ID", value = aws_kms_key.app_fields.arn },
+    # TRD 8.1 step 6: the worker scans uploads with the ClamAV sidecar on localhost.
+    { name = "MALWARE_SCANNER", value = "clamav" },
+    { name = "CLAMAV_HOST", value = "127.0.0.1" },
+    { name = "CLAMAV_PORT", value = "3310" },
   ]
+
+  # ClamAV sidecar for the worker (Architecture 4). Needs about 1.5 GB for its signature database.
+  clamav = {
+    name              = "clamav"
+    image             = var.clamav_image
+    essential         = true
+    memoryReservation = 2048
+    portMappings      = []
+    healthCheck       = { command = ["CMD-SHELL", "clamdcheck.sh || exit 1"], interval = 30, timeout = 10, retries = 3, startPeriod = 300 }
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = aws_cloudwatch_log_group.app["worker"].name
+        awslogs-region        = var.region
+        awslogs-stream-prefix = "clamav"
+      }
+    }
+  }
 
   app_secret_keys      = ["DATABASE_URL", "REDIS_URL", "JWT_ACCESS_SECRET", "OTP_PEPPER", "FIELD_ENCRYPTION_KEYS"]
   provider_secret_keys = ["SMTP_URL", "EMAIL_FROM", "TERMII_API_KEY", "TERMII_BASE_URL", "TERMII_SENDER_ID", "PAYSTACK_SECRET_KEY"]
@@ -151,8 +173,8 @@ locals {
       ports   = []
       secrets = local.secrets
       health  = null
-      cpu     = 512
-      memory  = 1024
+      cpu     = 1024
+      memory  = 4096 # worker plus the ClamAV sidecar
     }
     # One-off task run by the deploy workflow before services update. Uses the owner role.
     migrate = {
@@ -181,7 +203,7 @@ resource "aws_ecs_task_definition" "this" {
     cpu_architecture        = "ARM64"
   }
 
-  container_definitions = jsonencode([merge(
+  container_definitions = jsonencode(concat([merge(
     {
       name                   = each.key
       image                  = local.image
@@ -204,7 +226,9 @@ resource "aws_ecs_task_definition" "this" {
       }
     },
     each.value.health == null ? {} : { healthCheck = each.value.health },
-  )])
+    # Scan jobs wait for clamd so its slow first start does not use up their retries.
+    each.key == "worker" ? { dependsOn = [{ containerName = "clamav", condition = "HEALTHY" }] } : {},
+  )], each.key == "worker" ? [local.clamav] : []))
 
   volume {
     name = "tmp"

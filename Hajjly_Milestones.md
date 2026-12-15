@@ -163,6 +163,8 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 
 ### M5. Documents and tracking (sprint 5, ends week 10)
 
+**Status (15 Dec 2026):** built and tested locally (`test/fulfilment.e2e.spec.ts`, 11 tests). All five exit criteria pass in tests. The pipeline was also run once against the real API and worker with S3 on LocalStack: browser-style POST and multipart upload with CORS, resume after a dropped part, worker scan through the outbox, EXIF removed. The ClamAV client was checked against a real ClamAV 1.4 (Debian image): EICAR detected, including 7 MB into a ZIP. **Pending:** the demo on a throttled connection in a real browser (the upload screens have not been clicked through yet), and staging.
+
 **Scope**
 - Checklist per package; presigned uploads (multipart with retry above 5 MB); completion check with SHA-256.
 - Malware scan and EXIF stripping in the worker.

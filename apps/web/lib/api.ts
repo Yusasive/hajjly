@@ -82,3 +82,25 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   }
   return data as T;
 }
+
+/** Downloads a file the API serves (e.g. a CSV manifest) with the session cookies, then saves it. */
+export async function downloadFile(path: string, fallbackName: string, retried = false): Promise<void> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { credentials: 'include' });
+  } catch {
+    throw new ApiClientError(0, 'NETWORK_ERROR', 'You appear to be offline. Check your connection and try again.');
+  }
+  if (res.status === 401 && !retried && (await refreshSession())) return downloadFile(path, fallbackName, true);
+  if (!res.ok) {
+    const err = ((await res.json().catch(() => ({}))) as ApiErrorBody).error;
+    throw new ApiClientError(res.status, err?.code ?? 'INTERNAL_ERROR', err?.message ?? 'Download failed.');
+  }
+  const name = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

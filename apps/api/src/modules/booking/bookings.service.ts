@@ -10,6 +10,7 @@ import {
   type CohortBookingRow,
   type CommunityApplication,
   type RefundRule,
+  type Stage,
 } from '@hajjly/shared';
 import { AuditService } from '../../platform/audit/audit.service';
 import { ApiError } from '../../platform/http/api-error';
@@ -204,6 +205,79 @@ export class BookingsService {
     return this.states.lock(tx, bookingId);
   }
 
+  // ------------------------------------------------------------ Fulfilment (called by the Fulfilment context)
+
+  /** Booking with traveller, cohort, package and operator: what document and stage rules need. */
+  fileContext(bookingId: string, tx: Tx | PrismaService = this.prisma) {
+    return tx.booking.findUnique({ where: { id: bookingId }, include: fileInclude });
+  }
+
+  /** Locks a booking inside the caller's transaction (Fulfilment context). */
+  lockForFulfilment(tx: Tx, bookingId: string) {
+    return this.states.lock(tx, bookingId);
+  }
+
+  /** Booking.currentStage mirrors the latest StageEvent (TRD 5.3). Only StageStateMachine calls this. */
+  async recordStage(tx: Tx, bookingId: string, stage: Stage): Promise<void> {
+    await tx.booking.update({ where: { id: bookingId }, data: { currentStage: stage } });
+  }
+
+  /**
+   * O-05: the operator confirms or rejects a paid booking. A rejection is final
+   * here and goes to admin for a refund decision (M6); the booking stays PAID until then.
+   */
+  async recordOperatorDecision(tx: Tx, bookingId: string, decision: 'CONFIRMED' | 'REJECTED', reason: string | null, operatorUserId: string): Promise<void> {
+    const booking = await this.states.lock(tx, bookingId);
+    if (booking.status !== 'PAID') throw new ApiError('CONFLICT', 'Only paid bookings can be confirmed or rejected.', HttpStatus.CONFLICT);
+    if (booking.operatorDecision === 'REJECTED') throw new ApiError('CONFLICT', 'This booking was already rejected. Hajjly is handling the refund.', HttpStatus.CONFLICT);
+    if (booking.operatorDecision === decision) return;
+    const now = new Date();
+    await tx.booking.update({ where: { id: bookingId }, data: { operatorDecision: decision, operatorDecisionReason: reason, operatorDecidedAt: now, operatorDecidedById: operatorUserId } });
+    await this.audit.record(tx, { action: `BOOKING_OPERATOR_${decision}`, entityType: 'Booking', entityId: bookingId, before: { operatorDecision: booking.operatorDecision }, after: { operatorDecision: decision, reason } });
+    await this.outbox.write(tx, {
+      eventType: decision === 'REJECTED' ? 'booking.operator_rejected' : 'booking.operator_confirmed',
+      aggregateType: 'Booking',
+      aggregateId: bookingId,
+      payload: { bookingId, userId: booking.userId, cohortId: booking.cohortId, reason },
+    });
+  }
+
+  async assignAgent(bookingId: string, agentId: string | null, byUserId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const booking = await this.states.lock(tx, bookingId);
+      if (agentId) {
+        const agent = await tx.user.findUnique({ where: { id: agentId }, select: { role: true, status: true } });
+        if (!agent || !['AGENT', 'ADMIN'].includes(agent.role) || agent.status !== 'ACTIVE') {
+          throw new ApiError('VALIDATION_FAILED', 'Choose an active agent or admin.', HttpStatus.BAD_REQUEST, { fields: { agentId: ['Not an active agent'] } });
+        }
+      }
+      await tx.booking.update({ where: { id: bookingId }, data: { assignedAgentId: agentId } });
+      await this.audit.record(tx, { action: 'BOOKING_AGENT_ASSIGNED', entityType: 'Booking', entityId: bookingId, actorId: byUserId, before: { assignedAgentId: booking.assignedAgentId }, after: { assignedAgentId: agentId } });
+    });
+  }
+
+  /** Paid bookings for the staff queue and operator lists (A-04, O-04). */
+  listPaid(filter: { cohortId?: string; operatorId?: string; stage?: Stage | 'NONE'; assignedAgentId?: string; limit?: number }) {
+    return this.prisma.booking.findMany({
+      where: {
+        status: 'PAID',
+        ...(filter.cohortId ? { cohortId: filter.cohortId } : {}),
+        ...(filter.operatorId ? { cohort: { package: { operatorId: filter.operatorId } } } : {}),
+        ...(filter.stage ? { currentStage: filter.stage === 'NONE' ? null : filter.stage } : {}),
+        ...(filter.assignedAgentId ? { assignedAgentId: filter.assignedAgentId } : {}),
+      },
+      include: fileInclude,
+      orderBy: { paidAt: 'asc' },
+      take: filter.limit ?? 500,
+    });
+  }
+
+  /** IDs of every booking in a cohort (retention). */
+  async idsForCohort(cohortId: string): Promise<string[]> {
+    const rows = await this.prisma.booking.findMany({ where: { cohortId }, select: { id: true } });
+    return rows.map((r) => r.id);
+  }
+
   // ------------------------------------------------------------ System (P-03)
 
   /**
@@ -290,6 +364,13 @@ export class BookingsService {
   }
 }
 
+export const fileInclude = {
+  user: true,
+  cohort: { include: { package: { include: { operator: true } } } },
+} satisfies Prisma.BookingInclude;
+
+export type BookingFileContext = Prisma.BookingGetPayload<{ include: typeof fileInclude }>;
+
 export const fullInclude = {
   cohort: { include: { package: { include: { operator: true } } } },
   application: true,
@@ -324,6 +405,7 @@ export function toView(b: FullBooking): BookingView {
     application: b.application ? { id: b.application.id, status: appStatus!, reviewNote: b.application.status === 'DECLINED' ? b.application.reviewNote : null } : null,
     createdAt: b.createdAt.toISOString(),
     receiptAvailable: b.payments.some((p) => p.status === 'SUCCESS' && !!p.receiptFileKey),
-    nextAction: nextActionFor(status, b.holdExpiresAt?.toISOString() ?? null, appStatus),
+    stage: (b.currentStage as Stage | null) ?? null,
+    nextAction: nextActionFor(status, b.holdExpiresAt?.toISOString() ?? null, appStatus, (b.currentStage as Stage | null) ?? null, b.operatorDecision === 'REJECTED'),
   };
 }

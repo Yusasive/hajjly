@@ -1,6 +1,6 @@
 # Hajjly: Technical Requirements Document
 
-**Version:** 1.5
+**Version:** 1.6
 **Date:** 4 December 2026
 **Owner:** Yusuf Abdullahi Temidayo
 **Status:** Draft for engineering review
@@ -37,6 +37,18 @@
 - Offline transfers go to the operator in full, so Hajjly's fee is owed by the operator; the payment is flagged (`feeOwedByOperator`) for reconciliation.
 - Subaccounts: the admin picks the bank, Paystack resolves the account name, and the admin must confirm it before the subaccount is created. `percentage_charge` is 0; Hajjly's fee is the flat `transaction_charge`.
 - Not built: the one-time 30-minute hold extension in 6.3. Deferred until the pilot shows it is needed.
+
+**Changes in 1.6 (from building M5):**
+- `Document` gains `UPLOADING` (URL issued, file not confirmed), `fileName`, `uploadId` (multipart), `formData` (field-encrypted, for FORM items such as next of kin), `scannedAt` and `supersededAt`. A partial unique index allows one current document per checklist item. A re-upload replaces the previous one (DELETED, superseded) unless it is APPROVED.
+- Uploads need the traveller's current `DOCUMENT_STORAGE` consent and a PAID booking. They are frozen from `SENT_TO_OPERATOR` onwards until staff move the file back to `UNDER_REVIEW` (a new `SENT_TO_OPERATOR -> UNDER_REVIEW` transition).
+- Completion checks size, real type (first bytes, not the browser's word) and the SHA-256 the browser computed. A mismatch deletes the file and answers `FILE_REJECTED`. A missing multipart part answers `UPLOAD_INCOMPLETE` with `missingParts`, and `GET /documents/:id/upload` resumes. The API completes multipart uploads itself (ListParts), so S3 CORS needs no exposed headers.
+- The S3 client sends checksums only when an operation requires them. Recent AWS SDK versions sign an empty-body CRC32 into presigned part URLs otherwise, and S3 refuses every browser PUT. Integrity comes from the SHA-256 check.
+- Metadata stripping is done without re-encoding: JPEG APP1, APP3 to APP13, APP15 and comments, and PNG text, EXIF and time chunks. APP0, APP2 (ICC) and APP14 are kept. Side effect: phone photos lose their EXIF orientation and may show rotated to staff.
+- Scanning runs on its own queue (`document-scans`, 3 attempts), fed by `document.received`. Staff and operators can open a file only after the scan. `MALWARE_SCANNER=none` is refused in staging and production, and the worker task gets a ClamAV sidecar (4 GB task). It uses `clamav/clamav-debian`, because the Alpine-based `clamav/clamav` has no ARM64 build and the tasks run on ARM64.
+- Operator decision (O-05) is stored on the booking (`operatorDecision`, reason, time, user). A rejection is final, emits `booking.operator_rejected` for admin refund review (M6), and leaves the booking PAID until then.
+- `SUBMITTED` counts RECEIVED, UNDER_REVIEW and APPROVED items, set on completion. An agent opening or reviewing any document moves `SUBMITTED` to `UNDER_REVIEW`. `StageEvent.changedById` is null for system changes, and `fromStage` is recorded.
+- The manifest is CSV only (no XLSX), with cells neutralised against spreadsheet formulas. Staff can download it too (`GET /staff/cohorts/:id/manifest`). The staff queue is `GET /staff/queue` with `cohortId`, `stage`, `needs` and `mine` filters, capped at 500 rows without cursor paging for the pilot.
+- Retention also aborts unfinished uploads after 24 hours and removes files of replaced documents that could not be deleted at the time. The open-refund and open-support checks read the Money and Engagement tables directly until Engagement has its own module (M6).
 
 ---
 

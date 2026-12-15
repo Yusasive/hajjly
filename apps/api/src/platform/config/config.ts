@@ -34,6 +34,10 @@ const schema = z
     S3_ENDPOINT: blankIsUnset(z.string().url()),
     RECEIPTS_BUCKET: z.string().default('hajjly-local-receipts'),
     DOCUMENTS_BUCKET: z.string().default('hajjly-local-documents'),
+    /** TRD 8.1 step 6. "none" skips the scan and is refused outside development and test. */
+    MALWARE_SCANNER: z.enum(['none', 'clamav']).default('none'),
+    CLAMAV_HOST: z.string().default('localhost'),
+    CLAMAV_PORT: z.coerce.number().int().default(3310),
   })
   .superRefine((env, ctx) => {
     const live = env.NODE_ENV === 'staging' || env.NODE_ENV === 'production';
@@ -48,6 +52,9 @@ const schema = z
     }
     if (env.NODE_ENV === 'production' && env.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')) {
       ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'production must use a live key' });
+    }
+    if (live && env.MALWARE_SCANNER === 'none') {
+      ctx.addIssue({ code: 'custom', path: ['MALWARE_SCANNER'], message: 'documents must be scanned in staging and production (clamav)' });
     }
     if (live && !env.COOKIE_DOMAIN) {
       ctx.addIssue({ code: 'custom', path: ['COOKIE_DOMAIN'], message: 'required in staging and production (e.g. .hajjly.com)' });

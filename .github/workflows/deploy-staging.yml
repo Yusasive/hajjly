@@ -61,9 +61,9 @@ jobs:
         run: |
           for svc in migrate api worker; do
             aws ecs describe-task-definition --task-definition "$CLUSTER-$svc" --query taskDefinition \
-              | jq --arg img "${{ steps.image.outputs.uri }}" \
+              | jq --arg img "${{ steps.image.outputs.uri }}" --arg svc "$svc" \
                   'del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy)
-                   | .containerDefinitions[0].image = $img' > "td-$svc.json"
+                   | (.containerDefinitions[] | select(.name == $svc)).image = $img' > "td-$svc.json"
           done
 
       # Migrations are expand-then-contract (TRD 14.3), so they run before the new code.

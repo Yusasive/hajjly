@@ -64,6 +64,18 @@ resource "aws_s3_bucket_lifecycle_configuration" "documents" {
   }
 }
 
+# TRD 8.1 step 4: browsers upload straight to S3 from the web app only.
+# The API completes multipart uploads itself (ListParts), so no headers need exposing.
+resource "aws_s3_bucket_cors_configuration" "documents" {
+  bucket = aws_s3_bucket.this["documents"].id
+  cors_rule {
+    allowed_methods = ["POST", "PUT"]
+    allowed_origins = [var.web_origin]
+    allowed_headers = ["*"]
+    max_age_seconds = 3600
+  }
+}
+
 # Deny any request that is not over TLS.
 resource "aws_s3_bucket_policy" "tls_only" {
   for_each = aws_s3_bucket.this

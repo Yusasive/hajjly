@@ -109,3 +109,9 @@ variable "paystack_fee_bearer" {
     error_message = "Must be account or subaccount."
   }
 }
+
+variable "clamav_image" {
+  description = "ClamAV image for the worker sidecar. Mirror it into ECR (pull-through cache) before production."
+  type        = string
+  default     = "clamav/clamav-debian:1.4" # the Alpine image has no ARM64 build
+}

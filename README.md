@@ -38,6 +38,8 @@ pnpm --filter @hajjly/api dev:worker          # outbox relay and queue consumers
 pnpm --filter @hajjly/web dev                 # web on http://localhost:3000
 ```
 
+Malware scanning of uploads is off locally (`MALWARE_SCANNER=none`). To try real scanning: `docker compose --profile scan up -d clamav`, wait a few minutes for its virus database, then set `MALWARE_SCANNER=clamav` in `apps/api/.env`. Staging and production refuse to start without it.
+
 Port clash with another project? Set `HAJJLY_REDIS_PORT` or `HAJJLY_POSTGRES_PORT` before `pnpm db:up` and change `REDIS_URL` / `DATABASE_URL` in `apps/api/.env` to match.
 
 Sign-in codes: with `SMS_PROVIDER=log`, phone codes print in the api terminal (`[dev sms]`). Email codes land in MailHog at http://localhost:8025.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { travellerStageAction, type Stage } from '../fulfilment';
 import type { PriceBreakdown } from './cohort';
 import type { RefundRule } from './package';
 
@@ -52,6 +53,8 @@ export interface BookingView {
   createdAt: string;
   /** Latest successful payment, if any. */
   receiptAvailable: boolean;
+  /** Application stage once paid (T-09). */
+  stage: Stage | null;
   /** What the traveller should do next, in plain words (TRD 12.3). */
   nextAction: string;
 }
@@ -85,7 +88,7 @@ export interface CohortBookingRow {
 }
 
 /** Traveller-facing wording for each booking state (PRD 5.1). */
-export function nextActionFor(status: BookingStatus, holdExpiresAt: string | null, applicationStatus?: ApplicationStatus): string {
+export function nextActionFor(status: BookingStatus, holdExpiresAt: string | null, applicationStatus?: ApplicationStatus, stage: Stage | null = null, operatorRejected = false): string {
   switch (status) {
     case 'PENDING_APPROVAL':
       return applicationStatus === 'WAITLISTED'
@@ -94,7 +97,7 @@ export function nextActionFor(status: BookingStatus, holdExpiresAt: string | nul
     case 'HELD':
       return holdExpiresAt ? 'Your seat is held. Pay before the hold ends to keep it.' : 'Your seat is held. Pay to keep it.';
     case 'PAID':
-      return 'Seat confirmed. Upload your documents.';
+      return operatorRejected ? 'Your operator could not accept this booking. Hajjly will contact you about a full refund.' : travellerStageAction(stage);
     case 'EXPIRED':
       return 'Your hold ran out and the seat was released. You can reserve again if seats are left.';
     case 'CANCELLED':
