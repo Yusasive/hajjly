@@ -6,6 +6,7 @@ import { AppModule } from '../src/app.module';
 import { configureHttp } from '../src/bootstrap';
 import { EMAIL_PROVIDER, EmailMessage } from '../src/integrations/email/email.provider';
 import { SMS_PROVIDER, SmsMessage } from '../src/integrations/sms/sms.provider';
+import { FILE_STORAGE } from '../src/integrations/storage/file-storage';
 import { REDIS } from '../src/platform/redis/redis.module';
 import { FieldCipher } from '../src/platform/crypto/field-cipher';
 import { PrismaService } from '../src/platform/prisma/prisma.service';
@@ -24,18 +25,37 @@ export class FakeOutbox {
   }
 }
 
-export async function createTestApp(): Promise<{ app: INestApplication; messages: FakeOutbox; redis: Redis }> {
+/** In-memory stand-in for S3. */
+export class MemoryStorage {
+  readonly objects = new Map<string, { body: Buffer; contentType: string }>();
+  async put(bucket: string, key: string, body: Buffer, contentType: string) {
+    this.objects.set(`${bucket}/${key}`, { body, contentType });
+  }
+  async get(bucket: string, key: string) {
+    const o = this.objects.get(`${bucket}/${key}`);
+    if (!o) throw new Error('NoSuchKey');
+    return o.body;
+  }
+  async presignGet(bucket: string, key: string, ttl: number) {
+    return `https://files.test/${bucket}/${key}?ttl=${ttl}`;
+  }
+}
+
+export async function createTestApp(): Promise<{ app: INestApplication; messages: FakeOutbox; redis: Redis; storage: MemoryStorage }> {
   const messages = new FakeOutbox();
+  const storage = new MemoryStorage();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(SMS_PROVIDER)
     .useValue({ send: async (m: SmsMessage) => (messages.sms.push(m), {}) })
     .overrideProvider(EMAIL_PROVIDER)
     .useValue({ send: async (m: EmailMessage) => (messages.email.push(m), {}) })
+    .overrideProvider(FILE_STORAGE)
+    .useValue(storage)
     .compile();
-  const app = moduleRef.createNestApplication({ logger: false });
+  const app = moduleRef.createNestApplication({ logger: false, rawBody: true });
   configureHttp(app);
   await app.init();
-  return { app, messages, redis: app.get(REDIS) };
+  return { app, messages, redis: app.get(REDIS), storage };
 }
 
 /** A unique valid Nigerian mobile number per call, so tests never collide. */

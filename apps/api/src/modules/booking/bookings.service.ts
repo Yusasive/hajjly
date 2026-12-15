@@ -20,7 +20,7 @@ import { ApplicationStateMachine } from './application.state-machine';
 import { BookingStateMachine, holdExpiry } from './booking.state-machine';
 
 type CohortWithPackage = Cohort & { package: Package & { operator: Operator } };
-type FullBooking = Booking & { cohort: CohortWithPackage; application: Application | null };
+type FullBooking = Booking & { cohort: CohortWithPackage; application: Application | null; payments: { status: string; receiptFileKey: string | null }[] };
 
 const isUniqueViolation = (err: unknown) => err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 
@@ -32,6 +32,7 @@ export function snapshotOf(pkg: Package) {
     totalMinor: pkg.priceMinor + pkg.serviceFeeMinor,
     currency: pkg.currency,
     refundScheduleSnapshot: pkg.refundSchedule as Prisma.InputJsonValue,
+    termsMarkdownSnapshot: pkg.termsMarkdown,
     termsVersion: pkg.version,
   };
 }
@@ -147,6 +148,62 @@ export class BookingsService {
     return this.getForUser(userId, bookingId);
   }
 
+  /** Records acceptance of the exact terms version on the booking (PRD 7.1 rule 5). */
+  async acceptTerms(userId: string, bookingId: string, termsVersion: number): Promise<BookingView> {
+    await this.prisma.$transaction(async (tx) => {
+      const booking = await this.states.lock(tx, bookingId);
+      if (booking.userId !== userId) throw ApiError.notFound('Booking not found.');
+      if (booking.status !== 'HELD') throw new ApiError('CONFLICT', 'Terms are accepted while your seat is held.', HttpStatus.CONFLICT);
+      if (termsVersion !== booking.termsVersion) {
+        throw new ApiError('TERMS_NOT_ACCEPTED', 'These terms have changed. Please read the current version.', HttpStatus.CONFLICT, { termsVersion: booking.termsVersion });
+      }
+      await tx.booking.update({ where: { id: bookingId }, data: { termsAcceptedAt: new Date() } });
+      await this.audit.record(tx, { action: 'TERMS_ACCEPTED', entityType: 'Booking', entityId: bookingId, after: { termsVersion } });
+    });
+    return this.getForUser(userId, bookingId);
+  }
+
+  // ------------------------------------------------------------ Payments (called by the Money context)
+
+  /** What the Money context needs to start a payment for this traveller's booking. */
+  async forPayment(userId: string, bookingId: string) {
+    const b = await this.prisma.booking.findFirst({ where: { id: bookingId, userId }, include: { user: true, cohort: { include: { package: { include: { operator: true } } } } } });
+    if (!b) throw ApiError.notFound('Booking not found.');
+    return b;
+  }
+
+  /**
+   * Marks the booking paid inside the Money context's transaction (TRD 6.3).
+   * PAID: the booking is now paid. NO_SEAT: it had expired and no seat is left
+   * (cancelled; the caller refunds). ALREADY_PAID / INACTIVE: nothing to pay for (the caller refunds).
+   */
+  async markPaid(tx: Tx, bookingId: string, paidAt: Date): Promise<'PAID' | 'NO_SEAT' | 'ALREADY_PAID' | 'INACTIVE'> {
+    const booking = await this.states.lock(tx, bookingId);
+    if (booking.status === 'PAID') return 'ALREADY_PAID';
+    if (booking.status === 'HELD') {
+      await this.states.transition(tx, bookingId, 'PAID', { paidAt });
+      return 'PAID';
+    }
+    if (booking.status === 'EXPIRED') {
+      try {
+        await this.states.transition(tx, bookingId, 'PAID', { paidAt, reason: 'PAID_AFTER_EXPIRY' });
+        return 'PAID';
+      } catch (err) {
+        if (err instanceof ApiError && (err.code === 'COHORT_FULL' || err.code === 'COHORT_CLOSED')) {
+          await this.states.transition(tx, bookingId, 'CANCELLED', { reason: 'PAID_AFTER_EXPIRY_NO_SEAT' });
+          return 'NO_SEAT';
+        }
+        throw err;
+      }
+    }
+    return 'INACTIVE';
+  }
+
+  /** Locks a booking inside the caller's transaction (Money context). */
+  lockForPayment(tx: Tx, bookingId: string) {
+    return this.states.lock(tx, bookingId);
+  }
+
   // ------------------------------------------------------------ System (P-03)
 
   /**
@@ -196,6 +253,7 @@ export class BookingsService {
       reference: b.reference,
       status: b.status as BookingStatus,
       traveller: { id: b.userId, name: [b.user.firstName, b.user.lastName].filter(Boolean).join(' ') || '(no name yet)', email: b.user.email, phone: b.user.phone },
+      totalMinor: b.totalMinor.toString(),
       holdExpiresAt: b.holdExpiresAt?.toISOString() ?? null,
       createdAt: b.createdAt.toISOString(),
     }));
@@ -232,7 +290,11 @@ export class BookingsService {
   }
 }
 
-export const fullInclude = { cohort: { include: { package: { include: { operator: true } } } }, application: true } satisfies Prisma.BookingInclude;
+export const fullInclude = {
+  cohort: { include: { package: { include: { operator: true } } } },
+  application: true,
+  payments: { select: { status: true, receiptFileKey: true } },
+} satisfies Prisma.BookingInclude;
 
 export function toView(b: FullBooking): BookingView {
   const status = b.status as BookingStatus;
@@ -253,12 +315,15 @@ export function toView(b: FullBooking): BookingView {
     price: { packagePrice: toMoney(b.packagePriceMinor, b.currency), serviceFee: toMoney(b.serviceFeeMinor, b.currency), total: toMoney(b.totalMinor, b.currency) },
     refundSchedule: b.refundScheduleSnapshot as unknown as RefundRule[],
     termsVersion: b.termsVersion,
+    termsMarkdown: b.termsMarkdownSnapshot ?? b.cohort.package.termsMarkdown,
+    termsAcceptedAt: b.termsAcceptedAt?.toISOString() ?? null,
     holdExpiresAt: b.holdExpiresAt?.toISOString() ?? null,
     paidAt: b.paidAt?.toISOString() ?? null,
     cancelledAt: b.cancelledAt?.toISOString() ?? null,
     cancelReason: b.cancelReason,
     application: b.application ? { id: b.application.id, status: appStatus!, reviewNote: b.application.status === 'DECLINED' ? b.application.reviewNote : null } : null,
     createdAt: b.createdAt.toISOString(),
+    receiptAvailable: b.payments.some((p) => p.status === 'SUCCESS' && !!p.receiptFileKey),
     nextAction: nextActionFor(status, b.holdExpiresAt?.toISOString() ?? null, appStatus),
   };
 }

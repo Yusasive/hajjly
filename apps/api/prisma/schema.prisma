@@ -257,6 +257,7 @@ model Booking {
   totalMinor             BigInt
   currency               String
   refundScheduleSnapshot Json // copied at booking time
+  termsMarkdownSnapshot  String? // terms text the traveller accepts (copied with termsVersion)
   termsVersion           Int
   termsAcceptedAt        DateTime?
   holdExpiresAt          DateTime?
@@ -295,6 +296,8 @@ model Payment {
   proofFileKey       String? // offline payments
   recordedById       String?       @db.Uuid // offline payments
   receiptNumber      String?       @unique
+  receiptFileKey     String? // S3 key of the receipt PDF
+  customerEmail      String? // receipt email (Paystack requires one; phone-only travellers give it at checkout)
   rawProviderData    Json?
   paidAt             DateTime?
   createdAt          DateTime      @default(now())
@@ -316,11 +319,13 @@ model Refund {
   calculation       Json // which schedule row applied and why
   status            RefundStatus @default(REQUESTED)
   providerReference String?
-  initiatedById     String       @db.Uuid
+  initiatedById     String?      @db.Uuid // null when the system created it (e.g. paid after expiry, no seat)
   approvedById      String?      @db.Uuid
   completedAt       DateTime?
   createdAt         DateTime     @default(now())
   updatedAt         DateTime     @updatedAt
+
+  @@index([status, createdAt])
 }
 
 model ReconciliationRun {

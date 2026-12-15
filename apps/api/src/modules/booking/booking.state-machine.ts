@@ -13,7 +13,8 @@ export const BOOKING_TRANSITIONS = new Transitions<BookingStatus>('Booking', {
   PENDING_APPROVAL: ['HELD', 'CANCELLED'],
   HELD: ['PAID', 'EXPIRED', 'CANCELLED'],
   PAID: ['CANCELLED', 'TRANSFERRED'],
-  EXPIRED: [],
+  // TRD 6.3: a payment that lands just after expiry re-claims a seat if one is free; otherwise the booking is cancelled and refunded.
+  EXPIRED: ['PAID', 'CANCELLED'],
   CANCELLED: [],
   TRANSFERRED: [],
 });
@@ -43,7 +44,7 @@ export class BookingStateMachine {
     return tx.booking.findUniqueOrThrow({ where: { id: bookingId } });
   }
 
-  async transition(tx: Tx, bookingId: string, to: BookingStatus, opts: { reason?: string; now?: Date } = {}): Promise<Booking> {
+  async transition(tx: Tx, bookingId: string, to: BookingStatus, opts: { reason?: string; now?: Date; paidAt?: Date } = {}): Promise<Booking> {
     const booking = await this.lock(tx, bookingId);
     const from = booking.status as BookingStatus;
     BOOKING_TRANSITIONS.assert(from, to);
@@ -55,6 +56,9 @@ export class BookingStateMachine {
       holdExpiresAt = holdExpiry(now, seat.holdHours, seat.paymentDeadline);
     } else if (from === 'HELD' && (to === 'EXPIRED' || to === 'CANCELLED')) {
       await this.seats.release(tx, booking.cohortId, { wasPaid: false });
+    } else if (to === 'PAID') {
+      if (from === 'EXPIRED') await this.seats.claim(tx, booking.cohortId); // throws COHORT_FULL / COHORT_CLOSED
+      await this.seats.markPaid(tx, booking.cohortId);
     } else if (from === 'PAID' && to === 'CANCELLED') {
       await this.seats.release(tx, booking.cohortId, { wasPaid: true });
     }
@@ -65,6 +69,7 @@ export class BookingStateMachine {
         status: to,
         ...(holdExpiresAt ? { holdExpiresAt } : {}),
         ...(to === 'CANCELLED' ? { cancelledAt: now, cancelReason: opts.reason ?? null } : {}),
+        ...(to === 'PAID' ? { paidAt: opts.paidAt ?? now } : {}),
       },
     });
 

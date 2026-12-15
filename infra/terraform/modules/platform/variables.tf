@@ -99,3 +99,13 @@ variable "github_deploy_ref" {
   type        = string
   default     = "refs/heads/main"
 }
+
+variable "paystack_fee_bearer" {
+  description = "ADR-009: who pays Paystack's processing fee. account = Hajjly, subaccount = operator."
+  type        = string
+  default     = "account"
+  validation {
+    condition     = contains(["account", "subaccount"], var.paystack_fee_bearer)
+    error_message = "Must be account or subaccount."
+  }
+}

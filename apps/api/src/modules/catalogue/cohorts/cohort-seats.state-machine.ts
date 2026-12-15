@@ -43,6 +43,14 @@ export class CohortSeats {
     return { cohortId, ...claimed };
   }
 
+  /** A held seat becomes a paid seat (seatsPaid + 1). The seat must already be counted in seatsTaken. */
+  async markPaid(tx: Tx, cohortId: string): Promise<void> {
+    const rows = await tx.$executeRaw`
+      UPDATE "Cohort" SET "seatsPaid" = "seatsPaid" + 1, "updatedAt" = now()
+      WHERE id = ${cohortId}::uuid AND "seatsPaid" < "seatsTaken"`;
+    if (rows !== 1) throw new ApiError('CONFLICT', 'Seat counts are inconsistent for this cohort.', HttpStatus.CONFLICT);
+  }
+
   /** Gives a seat back (expired, cancelled or declined). Reopens a FULL cohort if it is still taking bookings. */
   async release(tx: Tx, cohortId: string, opts: { wasPaid: boolean }): Promise<void> {
     const rows = await tx.$queryRaw<{ status: string; seatsTaken: number; capacity: number; open: boolean }[]>`

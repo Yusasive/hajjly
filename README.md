@@ -26,7 +26,7 @@ Requires Node 24 (`.nvmrc`), pnpm 9 and Docker.
 
 ```bash
 pnpm install
-pnpm db:up                                    # Postgres :5432, Redis :6380, MailHog :8025, LocalStack :4566
+pnpm db:up                                    # Postgres :5432, Redis :6395, MailHog :8025, LocalStack :4566
 cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env.local
 pnpm --filter @hajjly/shared build
@@ -37,6 +37,8 @@ pnpm --filter @hajjly/api dev                 # api on http://localhost:4000/api
 pnpm --filter @hajjly/api dev:worker          # outbox relay and queue consumers
 pnpm --filter @hajjly/web dev                 # web on http://localhost:3000
 ```
+
+Port clash with another project? Set `HAJJLY_REDIS_PORT` or `HAJJLY_POSTGRES_PORT` before `pnpm db:up` and change `REDIS_URL` / `DATABASE_URL` in `apps/api/.env` to match.
 
 Sign-in codes: with `SMS_PROVIDER=log`, phone codes print in the api terminal (`[dev sms]`). Email codes land in MailHog at http://localhost:8025.
 

@@ -29,6 +29,9 @@ export type ApplicationDecision = z.input<typeof applicationDecisionSchema>;
 
 export const cancelBookingSchema = z.object({ reason: z.string().trim().max(300).optional() });
 
+/** PRD 7.1 rule 5: terms are accepted, by version, before any payment is requested. */
+export const acceptTermsSchema = z.object({ termsVersion: z.number().int().min(1) });
+
 export interface BookingView {
   id: string;
   reference: string;
@@ -38,12 +41,17 @@ export interface BookingView {
   price: PriceBreakdown;
   refundSchedule: RefundRule[];
   termsVersion: number;
+  /** The exact terms text for termsVersion (copied with the booking). */
+  termsMarkdown: string;
+  termsAcceptedAt: string | null;
   holdExpiresAt: string | null;
   paidAt: string | null;
   cancelledAt: string | null;
   cancelReason: string | null;
   application: { id: string; status: ApplicationStatus; reviewNote: string | null } | null;
   createdAt: string;
+  /** Latest successful payment, if any. */
+  receiptAvailable: boolean;
   /** What the traveller should do next, in plain words (TRD 12.3). */
   nextAction: string;
 }
@@ -71,6 +79,7 @@ export interface CohortBookingRow {
   reference: string;
   status: BookingStatus;
   traveller: { id: string; name: string; email: string | null; phone: string | null };
+  totalMinor: string;
   holdExpiresAt: string | null;
   createdAt: string;
 }
@@ -93,4 +102,29 @@ export function nextActionFor(status: BookingStatus, holdExpiresAt: string | nul
     case 'TRANSFERRED':
       return 'You were moved to another cohort.';
   }
+}
+
+/** Payment start (P-01). Email is needed for the receipt when the traveller signed up by phone. */
+export const initiatePaymentSchema = z.object({ email: z.email().transform((v) => v.toLowerCase()).optional() });
+
+export const verifyPaymentSchema = z.object({ reference: z.string().regex(/^[A-Za-z0-9.=-]{6,100}$/) });
+
+/** P-05: admin records a bank transfer made straight to the operator, with proof. Sent as multipart form fields. */
+export const offlinePaymentSchema = z.object({
+  amountMinor: z.string().regex(/^\d{1,15}$/),
+  paidAt: z.iso.date(),
+  bankReference: z.string().trim().min(3).max(100),
+  note: z.string().trim().max(500).optional(),
+});
+
+export interface PaymentStart {
+  /** Paystack checkout page. Send the browser here. */
+  authorizationUrl: string;
+  reference: string;
+}
+
+export interface ReceiptLink {
+  url: string;
+  receiptNumber: string;
+  expiresInSeconds: number;
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import type { CohortAdminView, CohortBookingRow, PackageView } from '@hajjly/shared';
+import { formatMoney, type CohortAdminView, type CohortBookingRow, type PackageView } from '@hajjly/shared';
 import { Button, Field, Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -72,7 +72,7 @@ export default function StaffCohort() {
           </section>
         )}
 
-        {c.status !== 'DRAFT' && <CohortBookings cohortId={c.id} />}
+        {c.status !== 'DRAFT' && <CohortBookings cohortId={c.id} isAdmin={isAdmin} />}
 
         {isAdmin && c.status !== 'DRAFT' && c.status !== 'CANCELLED' && <LiveEdits cohort={c} onSaved={(v) => queryClient.setQueryData(key, v)} />}
       </div>
@@ -109,12 +109,24 @@ function LiveEdits({ cohort, onSaved }: { cohort: CohortAdminView; onSaved: (v: 
   );
 }
 
-function CohortBookings({ cohortId }: { cohortId: string }) {
+function CohortBookings({ cohortId, isAdmin }: { cohortId: string; isAdmin: boolean }) {
+  const queryClient = useQueryClient();
   const rows = useQuery({ queryKey: ['staff', 'cohort-bookings', cohortId], queryFn: () => api<CohortBookingRow[]>(`/staff/cohorts/${cohortId}/bookings`), refetchInterval: 30_000 });
+  const [offlineFor, setOfflineFor] = useState<CohortBookingRow>();
   return (
     <section>
       <h2 className="mb-3 text-xl font-semibold">Bookings</h2>
-      <Table head={['Reference', 'Traveller', 'Contact', 'Status', 'Hold ends']} empty={rows.data?.length === 0}>
+      {offlineFor && (
+        <OfflinePayment
+          row={offlineFor}
+          onClose={() => setOfflineFor(undefined)}
+          onDone={async () => {
+            setOfflineFor(undefined);
+            await queryClient.invalidateQueries({ queryKey: ['staff', 'cohort-bookings', cohortId] });
+          }}
+        />
+      )}
+      <Table head={['Reference', 'Traveller', 'Contact', 'Status', 'Hold ends', '']} empty={rows.data?.length === 0}>
         {rows.data?.map((r) => (
           <tr key={r.id}>
             <td className="px-4 py-3 font-mono text-xs">{r.reference}</td>
@@ -122,9 +134,60 @@ function CohortBookings({ cohortId }: { cohortId: string }) {
             <td className="px-4 py-3">{r.traveller.email ?? r.traveller.phone}</td>
             <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
             <td className="px-4 py-3">{r.status === 'HELD' && r.holdExpiresAt ? formatDateTime(r.holdExpiresAt) : '—'}</td>
+            <td className="px-4 py-3 text-right">
+              {isAdmin && r.status === 'HELD' && <button className="text-sm font-medium text-pine" onClick={() => setOfflineFor(r)}>Record bank transfer</button>}
+            </td>
           </tr>
         ))}
       </Table>
     </section>
+  );
+}
+
+/** P-05: amount must equal the booking total; proof is required. */
+function OfflinePayment({ row, onClose, onDone }: { row: CohortBookingRow; onClose: () => void; onDone: () => void }) {
+  const [paidAt, setPaidAt] = useState(new Date().toISOString().slice(0, 10));
+  const [bankReference, setBankReference] = useState('');
+  const [file, setFile] = useState<File>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const total = formatMoney({ amountMinor: row.totalMinor, currency: 'NGN' });
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!file) return setError('Attach the transfer slip or bank statement.');
+    const form = new FormData();
+    form.set('amountMinor', row.totalMinor);
+    form.set('paidAt', paidAt);
+    form.set('bankReference', bankReference);
+    form.set('proof', file);
+    setBusy(true);
+    try {
+      await api(`/staff/bookings/${row.id}/offline-payments`, { method: 'POST', body: form });
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="mb-4 flex flex-col gap-4 rounded-2xl border border-gold/40 bg-gold/10 p-5">
+      <p className="font-semibold">Record a bank transfer for {row.reference} ({row.traveller.name})</p>
+      <p className="text-sm text-ink/70">Only for a transfer made straight to the operator for the full total of <strong>{total}</strong>. Hajjly's fee is then collected from the operator.</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Date paid" type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} required />
+        <Field label="Bank reference" value={bankReference} onChange={(e) => setBankReference(e.target.value)} required />
+        <label className="flex flex-col gap-1.5 text-sm font-medium">
+          Proof (PDF, JPEG, PNG, up to 5 MB)
+          <input type="file" accept="application/pdf,image/jpeg,image/png" onChange={(e) => setFile(e.target.files?.[0])} className="text-sm" />
+        </label>
+      </div>
+      {error && <Notice tone="error">{error}</Notice>}
+      <div className="flex gap-2">
+        <Button type="submit" loading={busy}>Record {total}</Button>
+        <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+      </div>
+    </form>
   );
 }

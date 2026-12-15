@@ -4,6 +4,7 @@ import type { ConnectionOptions } from 'bullmq';
 export const QUEUES = {
   DOMAIN_EVENTS: 'domain-events',
   BOOKING_TIMERS: 'booking-timers',
+  PAYMENT_WEBHOOKS: 'payment-webhooks',
 } as const;
 
 export function bullConnection(redisUrl: string): ConnectionOptions {

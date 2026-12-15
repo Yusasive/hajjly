@@ -21,7 +21,8 @@ export function configureHttp(app: INestApplication): void {
 }
 
 export async function createApp(): Promise<INestApplication> {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  // rawBody: webhook signatures are computed over the exact bytes Paystack sent.
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
   app.useLogger(app.get(Logger));
   configureHttp(app);
   return app;

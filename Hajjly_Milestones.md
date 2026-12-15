@@ -133,6 +133,8 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 
 ### M4. Payments (sprint 4, ends week 8)
 
+**Status (5 Dec 2026):** built and tested locally against a fake Paystack server (`test/payments.e2e.spec.ts`) and real S3 on LocalStack. Passing: webhook fixtures (bad signature, duplicate, out of order, payment after expiry), 10-minute payment window, offline payment exact-amount rule, stale check with webhooks off, idempotency keys. **Pending:** split settlement on Paystack test mode with a real subaccount, which needs test keys and the pilot operator's bank details (gate).
+
 **Scope**
 - `PaymentProvider` interface and `PaystackProvider`.
 - Operator subaccount creation during onboarding; publishing requires a subaccount.

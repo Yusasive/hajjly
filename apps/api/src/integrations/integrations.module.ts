@@ -5,6 +5,11 @@ import { SmtpEmailProvider } from './email/smtp-email.provider';
 import { LogSmsProvider } from './sms/log-sms.provider';
 import { SMS_PROVIDER } from './sms/sms.provider';
 import { TermiiSmsProvider } from './sms/termii-sms.provider';
+import { PAYMENT_PROVIDER } from './payments/payment.provider';
+import { PaystackProvider } from './payments/paystack.provider';
+import { UnconfiguredPaymentProvider } from './payments/unconfigured.provider';
+import { FILE_STORAGE } from './storage/file-storage';
+import { S3FileStorage } from './storage/s3-file-storage';
 
 /** The only place provider SDKs are wired in (Architecture 5.3). */
 @Global()
@@ -21,7 +26,19 @@ import { TermiiSmsProvider } from './sms/termii-sms.provider';
         return new LogSmsProvider();
       },
     },
+    {
+      provide: PAYMENT_PROVIDER,
+      inject: [APP_CONFIG],
+      useFactory: (config: AppConfig) =>
+        config.PAYSTACK_SECRET_KEY ? new PaystackProvider(config.PAYSTACK_SECRET_KEY, config.PAYSTACK_BASE_URL) : new UnconfiguredPaymentProvider(),
+    },
+    {
+      provide: FILE_STORAGE,
+      inject: [APP_CONFIG],
+      useFactory: (config: AppConfig) =>
+        new S3FileStorage({ receipts: config.RECEIPTS_BUCKET, documents: config.DOCUMENTS_BUCKET }, { region: config.AWS_REGION, endpoint: config.S3_ENDPOINT }),
+    },
   ],
-  exports: [EMAIL_PROVIDER, SMS_PROVIDER],
+  exports: [EMAIL_PROVIDER, SMS_PROVIDER, PAYMENT_PROVIDER, FILE_STORAGE],
 })
 export class IntegrationsModule {}

@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { PAYMENT_PROVIDER, ProviderError, type Bank, type PaymentProvider } from '../../../integrations/payments/payment.provider';
 import type { Operator, User } from '@prisma/client';
 import type { AddOperatorUser, CreateOperator, OperatorStatus, OperatorView, UpdateOperator } from '@hajjly/shared';
 import { AuditService } from '../../../platform/audit/audit.service';
@@ -19,7 +20,48 @@ export class OperatorsService {
     private readonly audit: AuditService,
     private readonly states: OperatorStateMachine,
     private readonly staffUsers: StaffUsersService,
+    @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
   ) {}
+
+  // ------------------------------------------------------------ Settlement account (TRD 7.2)
+
+  listBanks(): Promise<Bank[]> {
+    return this.wrap(() => this.provider.listBanks());
+  }
+
+  resolveAccount(accountNumber: string, bankCode: string): Promise<{ accountName: string }> {
+    return this.wrap(() => this.provider.resolveAccount(accountNumber, bankCode));
+  }
+
+  /**
+   * Creates the operator's Paystack subaccount from their settlement bank account.
+   * The admin must confirm the resolved account name matches the operator, so
+   * money is not settled to the wrong account.
+   */
+  async createSubaccount(id: string, input: { bankCode: string; accountNumber: string; confirmedAccountName: string }): Promise<OperatorView> {
+    const op = await this.prisma.operator.findUnique({ where: { id } });
+    if (!op) throw ApiError.notFound('Operator not found.');
+    if (op.paystackSubaccount) throw new ApiError('CONFLICT', 'This operator already has a subaccount.', HttpStatus.CONFLICT);
+    const resolved = await this.resolveAccount(input.accountNumber, input.bankCode);
+    if (resolved.accountName.trim().toLowerCase() !== input.confirmedAccountName.trim().toLowerCase()) {
+      throw new ApiError('VALIDATION_FAILED', 'The account name has changed since you checked it. Check again.', HttpStatus.UNPROCESSABLE_ENTITY, { accountName: resolved.accountName });
+    }
+    const { subaccountCode } = await this.wrap(() => this.provider.createSubaccount({ businessName: op.name, bankCode: input.bankCode, accountNumber: input.accountNumber, contactEmail: op.contactEmail }));
+    await this.prisma.$transaction(async (tx) => {
+      await tx.operator.update({ where: { id }, data: { paystackSubaccount: subaccountCode } });
+      await this.audit.record(tx, { action: 'OPERATOR_SUBACCOUNT_CREATED', entityType: 'Operator', entityId: id, after: { subaccountCode, bankCode: input.bankCode, accountNumberLast4: input.accountNumber.slice(-4), accountName: resolved.accountName } });
+    });
+    return this.get(id);
+  }
+
+  private async wrap<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (err) {
+      if (err instanceof ProviderError) throw new ApiError('PROVIDER_ERROR', `Paystack: ${err.message}`, HttpStatus.BAD_GATEWAY);
+      throw err;
+    }
+  }
 
   async list(): Promise<OperatorView[]> {
     const ops = await this.prisma.operator.findMany({ include: { users: true }, orderBy: { createdAt: 'desc' } });

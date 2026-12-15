@@ -3,6 +3,7 @@ export interface EmailMessage {
   subject: string;
   text: string;
   html?: string;
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
 
 /** Email adapter interface (TRD 3.4). Domain code depends on this, never on an SDK. */

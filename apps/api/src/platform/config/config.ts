@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 const secret = z.string().min(32, 'must be at least 32 characters');
 
+/** An optional setting where a blank line in .env (KEY=) means "not set". */
+const blankIsUnset = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema.optional());
+
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
@@ -18,9 +21,19 @@ const schema = z
     SMTP_URL: z.string().url(),
     EMAIL_FROM: z.string().min(3),
     SMS_PROVIDER: z.enum(['log', 'termii']).default('log'),
-    TERMII_API_KEY: z.string().optional(),
-    TERMII_BASE_URL: z.string().url().optional(),
+    TERMII_API_KEY: blankIsUnset(z.string()),
+    TERMII_BASE_URL: blankIsUnset(z.string().url()),
     TERMII_SENDER_ID: z.string().max(11).default('Hajjly'),
+    /** Paystack secret key (sk_test_… or sk_live_…). Without it, payment endpoints answer 503. */
+    PAYSTACK_SECRET_KEY: blankIsUnset(z.string().regex(/^sk_(test|live)_\w+$/)),
+    PAYSTACK_BASE_URL: z.string().url().default('https://api.paystack.co'),
+    /** TRD 7.2 / ADR-009: who pays Paystack's processing fee. Default Hajjly ("account"). */
+    PAYSTACK_FEE_BEARER: z.enum(['account', 'subaccount']).default('account'),
+    AWS_REGION: z.string().default('eu-west-1'),
+    /** LocalStack in development (http://localhost:4566). Unset in AWS. */
+    S3_ENDPOINT: blankIsUnset(z.string().url()),
+    RECEIPTS_BUCKET: z.string().default('hajjly-local-receipts'),
+    DOCUMENTS_BUCKET: z.string().default('hajjly-local-documents'),
   })
   .superRefine((env, ctx) => {
     const live = env.NODE_ENV === 'staging' || env.NODE_ENV === 'production';
@@ -29,6 +42,12 @@ const schema = z
     }
     if (env.SMS_PROVIDER === 'termii' && (!env.TERMII_API_KEY || !env.TERMII_BASE_URL)) {
       ctx.addIssue({ code: 'custom', path: ['TERMII_API_KEY'], message: 'TERMII_API_KEY and TERMII_BASE_URL are required when SMS_PROVIDER=termii' });
+    }
+    if (live && !env.PAYSTACK_SECRET_KEY) {
+      ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'required in staging and production' });
+    }
+    if (env.NODE_ENV === 'production' && env.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')) {
+      ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'production must use a live key' });
     }
     if (live && !env.COOKIE_DOMAIN) {
       ctx.addIssue({ code: 'custom', path: ['COOKIE_DOMAIN'], message: 'required in staging and production (e.g. .hajjly.com)' });

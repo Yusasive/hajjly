@@ -11,7 +11,8 @@
 3. Copy `backend.hcl.example` to `backend.hcl` and `<env>.tfvars.example` to `<env>.tfvars`, then fill them in. Set `github_repository = "owner/repo"` to create the deploy role.
 4. `terraform init -backend-config=backend.hcl && terraform apply -var-file=<env>.tfvars`
    The first apply has no image yet, so services will not become healthy until the first deploy.
-5. Add provider credentials to the `hajjly-<env>/providers` secret as JSON keys: `SMTP_URL`, `EMAIL_FROM`, `TERMII_API_KEY`, `TERMII_BASE_URL`, `TERMII_SENDER_ID`.
+5. Add provider credentials to the `hajjly-<env>/providers` secret as JSON keys: `SMTP_URL`, `EMAIL_FROM`, `TERMII_API_KEY`, `TERMII_BASE_URL`, `TERMII_SENDER_ID`, `PAYSTACK_SECRET_KEY` (test key in staging, live key in production; the API refuses a test key in production).
+   In the Paystack dashboard set the webhook URL to `https://api.<domain>/api/v1/webhooks/paystack`.
 6. Run the migrate task once (or let the first deploy do it), then create the least-privilege app role with `apps/api/prisma/sql/app-role.sql`, using `DB_APP_PASSWORD` from the `hajjly-<env>/app` secret.
 7. Set the GitHub repository variables listed at the top of `.github/workflows/deploy-staging.yml`.
 

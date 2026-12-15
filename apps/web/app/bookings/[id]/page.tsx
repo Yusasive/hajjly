@@ -1,11 +1,11 @@
 'use client';
 
-import { describeRefundSchedule, type BookingView } from '@hajjly/shared';
+import { describeRefundSchedule, type BookingView, type ReceiptLink } from '@hajjly/shared';
 import { Button, Card, Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/status-badge';
 import { api, ApiClientError } from '@/lib/api';
 import { formatDate, formatDateTime, money } from '@/lib/format';
@@ -26,11 +26,21 @@ function useCountdown(iso: string | null): string | null {
 }
 
 /** Booking page: answers "what do I need to do next?" first (TRD 12.3). */
-export default function BookingPage() {
+export default function BookingPageWrapper() {
+  return (
+    <Suspense>
+      <BookingPage />
+    </Suspense>
+  );
+}
+
+function BookingPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const reference = useSearchParams().get('reference');
   const me = useMe();
   const queryClient = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
   const booking = useQuery({ queryKey: ['booking', id], queryFn: () => api<BookingView>(`/bookings/${id}`), enabled: !!me.data, refetchInterval: 60_000 });
   const countdown = useCountdown(booking.data?.status === 'HELD' ? booking.data.holdExpiresAt : null);
   const [error, setError] = useState<string>();
@@ -39,6 +49,28 @@ export default function BookingPage() {
   useEffect(() => {
     if (me.data === null) router.replace(`/auth?next=/bookings/${id}`);
   }, [me.data, router, id]);
+
+  // Back from Paystack: confirm this reference straight away instead of waiting for the webhook.
+  useEffect(() => {
+    if (!reference || !me.data) return;
+    setConfirming(true);
+    api<BookingView>(`/bookings/${id}/payments/verify`, { method: 'POST', body: { reference } })
+      .then((b) => queryClient.setQueryData(['booking', id], b))
+      .catch(() => undefined) // the webhook or stale check will still apply it
+      .finally(() => {
+        setConfirming(false);
+        router.replace(`/bookings/${id}`);
+      });
+  }, [reference, me.data, id, queryClient, router]);
+
+  const downloadReceipt = async () => {
+    try {
+      const link = await api<ReceiptLink>(`/bookings/${id}/receipt`);
+      window.location.assign(link.url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Receipt not ready yet.');
+    }
+  };
 
   if (booking.error) return <div className="mx-auto max-w-3xl px-5 py-12"><Notice tone="error">{booking.error instanceof ApiClientError ? booking.error.message : 'Could not load this booking.'}</Notice></div>;
   const b = booking.data;
@@ -74,7 +106,7 @@ export default function BookingPage() {
           <h2 className="font-sans text-lg font-semibold">What happens next</h2>
           <StatusBadge status={b.status === 'PENDING_APPROVAL' ? (b.application?.status === 'WAITLISTED' ? 'WAITLISTED' : 'PENDING') : b.status} />
         </div>
-        <p className="text-lg">{b.nextAction}</p>
+        {confirming ? <p className="text-lg" aria-live="polite">Confirming your payment with Paystack…</p> : <p className="text-lg">{b.nextAction}</p>}
         {b.status === 'HELD' && b.holdExpiresAt && (
           <div className="rounded-xl bg-gold/10 p-4">
             <p className="font-semibold">Pay by {formatDateTime(b.holdExpiresAt)} <span className="font-normal text-ink/70">({countdown})</span></p>
@@ -83,9 +115,15 @@ export default function BookingPage() {
         )}
         {b.application?.status === 'DECLINED' && b.application.reviewNote && <Notice>Reason from Hajjly: {b.application.reviewNote}</Notice>}
         {b.status === 'HELD' && (
-          <Button block disabled aria-describedby="pay-soon">Pay {money(b.price.total)}</Button>
+          <Link href={`/bookings/${id}/pay`} className="inline-flex min-h-12 items-center justify-center rounded-xl bg-pine px-5 font-medium text-sand-50 hover:bg-pine-700">
+            Review and pay {money(b.price.total)}
+          </Link>
         )}
-        {b.status === 'HELD' && <p id="pay-soon" className="-mt-2 text-center text-xs text-ink/60">Online payment opens shortly. Your hold is safe until the time above.</p>}
+        {b.status === 'PAID' && (
+          <Button variant="secondary" onClick={downloadReceipt} disabled={!b.receiptAvailable}>
+            {b.receiptAvailable ? 'Download receipt' : 'Receipt on its way'}
+          </Button>
+        )}
         {b.status === 'EXPIRED' && <Link href={`/cohorts/${b.cohort.slug}`} className="font-medium text-pine underline">Check for seats again</Link>}
         {error && <Notice tone="error">{error}</Notice>}
         {cancellable && (

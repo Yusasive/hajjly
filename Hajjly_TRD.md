@@ -1,6 +1,6 @@
 # Hajjly: Technical Requirements Document
 
-**Version:** 1.4
+**Version:** 1.5
 **Date:** 4 December 2026
 **Owner:** Yusuf Abdullahi Temidayo
 **Status:** Draft for engineering review
@@ -27,6 +27,16 @@
 - Price, fee, refund schedule and terms version are copied at application time and copied again at approval, so the traveller pays what was current when their seat was held.
 - Expiry and reminder jobs are scheduled by the worker from the `booking.held` outbox event, not by the API. Reminders are recorded as `booking.hold_reminder` events for the notifications pipeline (M6). If Redis loses a reminder job it is not re-created; expiry is always covered by the Postgres-only sweeper.
 - Cohort seat counts change only through `CohortSeats` (Catalogue), called inside the booking transaction; booking statuses only through `BookingStateMachine`.
+
+**Changes in 1.5 (from building M4):**
+- Webhook and verify processing are idempotent through a Postgres row lock on the payment (`SELECT … FOR UPDATE`) and the "already SUCCESS" check, rather than a Redis lock. Identical webhook deliveries also share a queue job ID.
+- Any successful payment we cannot honour gets an automatic 100% refund record (`REQUESTED`, system-initiated): paid after expiry with no seat, a second checkout paid for the same booking, or a payment for a cancelled booking. Executing refunds arrives in M6. `Refund.initiatedById` is nullable for these.
+- A payment whose verified amount or currency differs from what we asked for never marks the booking paid; it is audited and alerted.
+- Bookings store the terms text with the version (`termsMarkdownSnapshot`); the pay page shows exactly what is accepted.
+- Phone-only travellers give an email at checkout (Paystack requires one); it is kept on the payment (`customerEmail`) for the receipt.
+- Offline transfers go to the operator in full, so Hajjly's fee is owed by the operator; the payment is flagged (`feeOwedByOperator`) for reconciliation.
+- Subaccounts: the admin picks the bank, Paystack resolves the account name, and the admin must confirm it before the subaccount is created. `percentage_charge` is 0; Hajjly's fee is the flat `transaction_charge`.
+- Not built: the one-time 30-minute hold extension in 6.3. Deferred until the pilot shows it is needed.
 
 ---
 

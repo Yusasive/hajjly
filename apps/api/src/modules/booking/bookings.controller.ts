@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import {
+  acceptTermsSchema,
   APPLICATION_STATUSES,
   applicationDecisionSchema,
   cancelBookingSchema,
@@ -39,6 +40,12 @@ export class TravellerBookingsController {
   @Get('bookings/:id')
   get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<BookingView> {
     return this.bookings.getForUser(user.id, id);
+  }
+
+  @Post('bookings/:id/accept-terms')
+  @HttpCode(HttpStatus.OK)
+  acceptTerms(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(acceptTermsSchema)) body: z.output<typeof acceptTermsSchema>): Promise<BookingView> {
+    return this.bookings.acceptTerms(user.id, id, body.termsVersion);
   }
 
   @Post('bookings/:id/cancel')

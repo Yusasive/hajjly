@@ -123,12 +123,14 @@ locals {
     { name = "COOKIE_DOMAIN", value = var.cookie_domain },
     { name = "SMS_PROVIDER", value = "termii" },
     { name = "DOCUMENTS_BUCKET", value = aws_s3_bucket.this["documents"].bucket },
+    { name = "AWS_REGION", value = var.region },
+    { name = "PAYSTACK_FEE_BEARER", value = var.paystack_fee_bearer },
     { name = "RECEIPTS_BUCKET", value = aws_s3_bucket.this["receipts"].bucket },
     { name = "APP_FIELDS_KMS_KEY_ID", value = aws_kms_key.app_fields.arn },
   ]
 
   app_secret_keys      = ["DATABASE_URL", "REDIS_URL", "JWT_ACCESS_SECRET", "OTP_PEPPER", "FIELD_ENCRYPTION_KEYS"]
-  provider_secret_keys = ["SMTP_URL", "EMAIL_FROM", "TERMII_API_KEY", "TERMII_BASE_URL", "TERMII_SENDER_ID"]
+  provider_secret_keys = ["SMTP_URL", "EMAIL_FROM", "TERMII_API_KEY", "TERMII_BASE_URL", "TERMII_SENDER_ID", "PAYSTACK_SECRET_KEY"]
 
   secrets = concat(
     [for k in local.app_secret_keys : { name = k, valueFrom = "${aws_secretsmanager_secret.app.arn}:${k}::" }],
