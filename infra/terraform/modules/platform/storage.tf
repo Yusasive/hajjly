@@ -76,20 +76,30 @@ resource "aws_s3_bucket_cors_configuration" "documents" {
   }
 }
 
-# Deny any request that is not over TLS.
+# Deny any request that is not over TLS, and allow CloudFront OAC to read the public bucket.
 resource "aws_s3_bucket_policy" "tls_only" {
   for_each = aws_s3_bucket.this
   bucket   = each.value.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid       = "DenyInsecureTransport"
-      Effect    = "Deny"
-      Principal = "*"
-      Action    = "s3:*"
-      Resource  = [each.value.arn, "${each.value.arn}/*"]
-      Condition = { Bool = { "aws:SecureTransport" = "false" } }
-    }]
+    Statement = concat(
+      [{
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = [each.value.arn, "${each.value.arn}/*"]
+        Condition = { Bool = { "aws:SecureTransport" = "false" } }
+      }],
+      each.key == "public" ? [{
+        Sid       = "AllowCloudFrontServicePrincipalReadOnly"
+        Effect    = "Allow"
+        Principal = { Service = "cloudfront.amazonaws.com" }
+        Action    = "s3:GetObject"
+        Resource  = "${each.value.arn}/*"
+        Condition = { StringEquals = { "AWS:SourceArn" = aws_cloudfront_distribution.public.arn } }
+      }] : [],
+    )
   })
   depends_on = [aws_s3_bucket_public_access_block.this]
 }

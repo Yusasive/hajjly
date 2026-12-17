@@ -37,6 +37,9 @@ jobs:
       - name: Schema lint (no wallet, balance, savings, stored value or top-up)
         run: pnpm check:schema
 
+      - name: UI audit (AC10: no wallet, balance, savings, stored value or top-up screens/fields)
+        run: pnpm check:ui
+
       - name: Architecture checks (module boundaries, provider isolation, state machines)
         run: pnpm check:arch
 

@@ -137,3 +137,40 @@ variable "refund_approval_threshold_minor" {
   type        = string
   default     = "0"
 }
+
+variable "paystack_webhook_cidrs" {
+  description = "Official Paystack webhook IPv4 CIDRs allowed by WAF on /api/v1/webhooks/paystack."
+  type        = list(string)
+  default     = ["52.31.139.75/32", "52.49.173.169/32", "52.214.14.220/32"]
+}
+
+variable "enforce_paystack_webhook_ip_allowlist" {
+  description = "Block non-Paystack IPs on /api/v1/webhooks/paystack in WAF (TRD 14.2: true in production)."
+  type        = bool
+  default     = true
+}
+
+variable "route53_zone_id" {
+  description = "Optional Route 53 hosted zone ID for creating the api_domain alias record."
+  type        = string
+  default     = ""
+}
+
+variable "api_domain" {
+  description = "Optional API domain name (e.g. api.hajjly.com) for the Route 53 alias record."
+  type        = string
+  default     = ""
+}
+
+variable "alert_email" {
+  description = "Optional email address subscribed to the CloudWatch alerts SNS topic."
+  type        = string
+  default     = ""
+}
+
+variable "sentry_dsn" {
+  description = "Optional Sentry DSN for API and worker error tracking (TRD 15)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}

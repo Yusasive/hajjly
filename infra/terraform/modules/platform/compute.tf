@@ -34,6 +34,13 @@ resource "aws_kms_key_policy" "data" {
         Resource  = "*"
         Condition = { ArnLike = { "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/hajjly/${var.env}/*" } }
       },
+      {
+        Sid       = "CloudWatchAlarmsSNS"
+        Effect    = "Allow"
+        Principal = { Service = "cloudwatch.amazonaws.com" }
+        Action    = ["kms:Decrypt", "kms:GenerateDataKey*"]
+        Resource  = "*"
+      },
     ]
   })
 }
@@ -133,6 +140,7 @@ locals {
     { name = "MALWARE_SCANNER", value = "clamav" },
     { name = "CLAMAV_HOST", value = "127.0.0.1" },
     { name = "CLAMAV_PORT", value = "3310" },
+    { name = "SENTRY_DSN", value = var.sentry_dsn },
   ]
 
   # ClamAV sidecar for the worker (Architecture 4). Needs about 1.5 GB for its signature database.

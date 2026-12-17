@@ -20,13 +20,19 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en-NG" className={`${inter.variable} ${fraunces.variable}`}>
       <body className="min-h-dvh">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-pine focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-white"
+        >
+          Skip to main content
+        </a>
         <Providers>
           <header className="border-b border-ink/10">
             <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-4">
               <Link href="/" className="font-serif text-2xl font-semibold text-pine">
                 Hajjly
               </Link>
-              <nav className="flex items-center gap-5 text-sm font-medium text-ink/70">
+              <nav aria-label="Primary" className="flex items-center gap-5 text-sm font-medium text-ink/70">
                 <Link href="/cohorts" className="hover:text-ink">Cohorts</Link>
                 <Link href="/bookings" className="hover:text-ink">Bookings</Link>
                 <Link href="/support" className="hover:text-ink">Help</Link>
@@ -35,7 +41,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               </nav>
             </div>
           </header>
-          <main>{children}</main>
+          <main id="main-content">{children}</main>
         </Providers>
       </body>
     </html>

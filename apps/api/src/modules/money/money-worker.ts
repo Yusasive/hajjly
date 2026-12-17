@@ -40,6 +40,9 @@ export class MoneyWorker implements OnModuleInit, OnApplicationBootstrap, OnAppl
   onApplicationBootstrap(): void {
     if (process.env.MONEY_WORKER_AUTOSTART === 'false') return;
     this.worker = new Worker<WebhookJob>(QUEUES.PAYMENT_WEBHOOKS, (job) => this.processWebhook(job), { connection: bullConnection(this.config.REDIS_URL), concurrency: 5 });
+    this.worker.on('failed', (job, err) => {
+      this.logger.error({ alert: 'WEBHOOK_FAILURE', jobId: job?.id, err: String(err) }, 'Paystack webhook processing failed');
+    });
     const every = Number(process.env.STALE_PAYMENT_INTERVAL_MS ?? 15 * 60_000);
     this.staleTimer = setInterval(() => void this.runStaleCheck(), every);
   }

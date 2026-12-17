@@ -53,6 +53,8 @@ const schema = z
     MALWARE_SCANNER: z.enum(['none', 'clamav']).default('none'),
     CLAMAV_HOST: z.string().default('localhost'),
     CLAMAV_PORT: z.coerce.number().int().default(3310),
+    /** Optional Sentry DSN for error tracking (TRD 15). Blank disables Sentry. */
+    SENTRY_DSN: blankIsUnset(z.string().url()),
   })
   .superRefine((env, ctx) => {
     const live = env.NODE_ENV === 'staging' || env.NODE_ENV === 'production';

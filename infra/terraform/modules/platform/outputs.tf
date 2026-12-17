@@ -33,3 +33,15 @@ output "documents_bucket" {
 output "deploy_role_arn" {
   value = local.deploy_enabled ? aws_iam_role.deploy[0].arn : null
 }
+
+output "waf_web_acl_arn" {
+  value = aws_wafv2_web_acl.api.arn
+}
+
+output "public_cdn_domain" {
+  value = aws_cloudfront_distribution.public.domain_name
+}
+
+output "alerts_topic_arn" {
+  value = aws_sns_topic.alerts.arn
+}

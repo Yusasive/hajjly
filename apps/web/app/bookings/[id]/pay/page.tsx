@@ -72,7 +72,8 @@ export default function PayPage() {
           <div className="flex justify-between"><dt className="text-ink/70">Hajjly service fee</dt><dd>{money(b.price.serviceFee)}</dd></div>
           <div className="flex justify-between border-t border-ink/10 pt-2 text-lg font-semibold"><dt>Total</dt><dd>{money(b.price.total)}</dd></div>
         </dl>
-        <p className="text-sm text-ink/70">This pays for one seat in this cohort. It is not a deposit or savings, and Hajjly never holds it: Paystack settles the package price to the operator.</p>
+        {/* ac10-disclaimer */}
+        <p className="text-sm text-ink/70">{/* ac10-disclaimer */}This pays for one seat in this cohort. It is not a deposit or savings, and Hajjly never holds it: Paystack settles the package price to the operator.</p>
       </Card>
 
       <Card className="flex flex-col gap-3">

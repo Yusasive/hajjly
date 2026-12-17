@@ -1,0 +1,94 @@
+# TRD 14.3 step 3: production deploy on a tagged release (v*) with manual approval
+# via the GitHub `production` environment. Uses GitHub OIDC in the separate production AWS account.
+#
+# Environment variables (Settings > Environments > production > Variables):
+#   PROD_AWS_REGION        e.g. eu-west-1 or af-south-1
+#   PROD_DEPLOY_ROLE_ARN   terraform output platform.deploy_role_arn
+#   PROD_ECR_REPOSITORY    terraform output platform.ecr_repository_url
+#   PROD_PRIVATE_SUBNETS   comma-separated, terraform output platform.private_subnets
+#   PROD_WORKER_SG         terraform output platform.worker_security_group
+#   PROD_API_URL           https://api.hajjly.com
+name: Deploy production
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  CLUSTER: hajjly-production
+
+jobs:
+  deploy:
+    if: vars.PROD_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PROD_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.PROD_AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image (ARM64, tagged with release tag)
+        id: image
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          IMAGE="${{ vars.PROD_ECR_REPOSITORY }}:${TAG}"
+          docker buildx build --platform linux/arm64 -f apps/api/Dockerfile -t "$IMAGE" --push .
+          echo "uri=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Render task definitions with the release image
+        run: |
+          for svc in migrate api worker; do
+            aws ecs describe-task-definition --task-definition "$CLUSTER-$svc" --query taskDefinition \
+              | jq --arg img "${{ steps.image.outputs.uri }}" --arg svc "$svc" \
+                  'del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy)
+                   | (.containerDefinitions[] | select(.name == $svc)).image = $img' > "td-$svc.json"
+          done
+
+      # Migrations are expand-then-contract (TRD 14.3), so they run before the new code.
+      - name: Run database migrations
+        run: |
+          ARN=$(aws ecs register-task-definition --cli-input-json file://td-migrate.json --query taskDefinition.taskDefinitionArn --output text)
+          TASK=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE --task-definition "$ARN" \
+            --network-configuration "awsvpcConfiguration={subnets=[${{ vars.PROD_PRIVATE_SUBNETS }}],securityGroups=[${{ vars.PROD_WORKER_SG }}],assignPublicIp=DISABLED}" \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK"
+          CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK" --query 'tasks[0].containers[0].exitCode' --output text)
+          echo "Migration exit code: $CODE"
+          test "$CODE" = "0"
+
+      - name: Deploy api
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: td-api.json
+          service: api
+          cluster: ${{ env.CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Deploy worker
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: td-worker.json
+          service: worker
+          cluster: ${{ env.CLUSTER }}
+          wait-for-service-stability: true
+
+      - name: Smoke test
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 5 "${{ vars.PROD_API_URL }}/api/v1/health"

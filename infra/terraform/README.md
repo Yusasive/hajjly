@@ -16,8 +16,12 @@
 6. Run the migrate task once (or let the first deploy do it), then create the least-privilege app role with `apps/api/prisma/sql/app-role.sql`, using `DB_APP_PASSWORD` from the `hajjly-<env>/app` secret.
 7. Set the GitHub repository variables listed at the top of `.github/workflows/deploy-staging.yml`.
 
-## Not yet here (scheduled)
+## Included in `modules/platform` (M7 updates)
 
-- AWS WAF on the ALB, Paystack webhook IP allow-list rule, CloudFront for public images: **M7**.
-- Route 53 records and ACM certificates for `api.<domain>`: **M7** (pass `certificate_arn` once issued).
-- Region choice (ADR-008) and production apply: after legal advice, before **M8**.
+- AWS WAFv2 on the ALB (`waf.tf`): Paystack webhook IP allow-list rule (enforced in production, optional in staging), auth + general rate limits, and AWS managed rule groups (IP reputation, Common, KnownBadInputs, SQLi).
+- CloudFront distribution with Origin Access Control for the `public` S3 bucket (`cdn.tf`), plus optional Route 53 alias record for `api.<domain>` when `route53_zone_id` is set.
+- CloudWatch alarms and SNS alert topic (`monitoring.tf`) covering every TRD Section 15 alert (API 5xx rate, p95 latency, unhealthy hosts, webhook failures, queue backlog, outbox lag, stale payments, overdue reconciliation, paid-after-expiry no seat, failed refunds, hold sweeper spikes, notification failure rate).
+
+## Remaining before production apply
+
+- Region choice (ADR-008) after latency testing and NDPA legal advice, plus ACM certificate ARN and Route 53 zone ID.

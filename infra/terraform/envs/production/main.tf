@@ -44,6 +44,22 @@ variable "github_repository" {
   default     = ""
 }
 
+variable "route53_zone_id" {
+  type    = string
+  default = ""
+}
+
+variable "alert_email" {
+  type    = string
+  default = ""
+}
+
+variable "sentry_dsn" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
 provider "aws" {
   region              = var.region
   allowed_account_ids = [var.aws_account_id]
@@ -71,9 +87,14 @@ module "platform" {
   certificate_arn     = var.certificate_arn
   web_origin          = "https://hajjly.com"
   cookie_domain       = ".hajjly.com"
-  github_repository   = var.github_repository
-  github_deploy_ref   = "refs/tags/v*"
-  deletion_protection = true
+  github_repository                     = var.github_repository
+  github_deploy_ref                     = "refs/tags/v*"
+  deletion_protection                   = true
+  enforce_paystack_webhook_ip_allowlist = true
+  route53_zone_id                       = var.route53_zone_id
+  api_domain                            = "api.hajjly.com"
+  alert_email                           = var.alert_email
+  sentry_dsn                            = var.sentry_dsn
 }
 
 output "platform" {

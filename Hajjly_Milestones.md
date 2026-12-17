@@ -228,6 +228,18 @@ The notification pipeline was also run against the real API and worker (SMS and 
 
 ### M7. Launch readiness (sprint 7, ends week 14)
 
+**Status (17 Dec 2026):** local engineering deliverables built and validated:
+- **Terraform (`waf.tf`, `cdn.tf`, `monitoring.tf`)**: AWS WAFv2 on the ALB (Paystack webhook IP allow-list enforced in production, auth & general rate limits, AWS managed rules), CloudFront CDN with OAC for public cohort images, optional Route 53 alias, and CloudWatch alarms + SNS topic covering every TRD Section 15 alert. Validated with `terraform validate` on both `staging` and `production`.
+- **Production deploy workflow**: `.github/workflows/deploy-production.yml` for tagged `v*` releases with manual approval via the `production` GitHub environment.
+- **Worker observability**: `OpsMonitorService` checks outbox lag (>2m), BullMQ queue backlog (>50), overdue reconciliation items (>48h), and per-channel notification failure rates (>5%), plus `WEBHOOK_FAILURE` logging in `MoneyWorker` and optional `SENTRY_DSN` config. Verified in `test/observability.e2e.spec.ts`.
+- **AC10 & web hardening**: `scripts/ui-audit.mjs` (`pnpm check:ui`, wired into CI) audits all web routes and components alongside `check:schema`; `apps/web/vercel.json` pins serverless functions to `dub1`; CSP updated for S3 presigned uploads, CloudFront, and Paystack checkout; skip-to-content link and nav landmark added.
+- **Load test suite**: `load-tests/browse-and-reserve.js` (k6: 200 concurrent browsers + 20 reservations/sec for 2 minutes, p95 < 1.5s, zero 5xx).
+
+**Pending (requires AWS accounts / staging / external vendor):**
+- Apply Terraform to staging and separate production AWS accounts; verify staging-to-production credential isolation.
+- Run k6 load test and Playwright/axe-core browser E2E suite against live staging.
+- Book and complete external penetration test; test backup restore; fire each CloudWatch alert in staging; verify cross-subdomain Safari/Android Chrome cookies and WAF webhook IP block.
+
 **Scope**
 - Load test (200 concurrent browsers, 20 reservations per second for 2 minutes) and concurrency re-run on staging.
 - External penetration test on document access, booking IDOR and webhook spoofing; fix findings.
