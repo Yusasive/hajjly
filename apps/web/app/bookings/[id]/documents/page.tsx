@@ -35,17 +35,18 @@ export default function DocumentsPage() {
 
   return (
     <Shell>
-      <div>
-        <Link href={`/bookings/${id}`} className="text-sm text-pine underline">Back to booking</Link>
-        <h1 className="mt-2 text-3xl font-semibold">Your documents</h1>
-        <p className="mt-1 text-ink/70">{travellerStageAction(d.stage)}</p>
+      <div className="flex flex-col gap-1">
+        <Link href={`/bookings/${id}`} className="text-xs font-semibold text-[#0d6b47] hover:underline">← Back to booking</Link>
+        <p className="mt-1 text-xs font-bold uppercase tracking-wider text-[#5c7267]">Documents &amp; Progress</p>
+        <h1 className="font-serif text-2xl font-semibold text-[#11241c] sm:text-3xl">Your documents</h1>
+        <p className="text-sm text-[#5c7267]">{travellerStageAction(d.stage)}</p>
       </div>
 
       {d.groupInviteUrl && (
-        <Card className="flex flex-col gap-2">
-          <h2 className="font-sans text-lg font-semibold">Your cohort group</h2>
-          <p className="text-sm text-ink/70">Meet the people travelling with you. Your operator shares meeting points and updates here.</p>
-          <a href={d.groupInviteUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-12 items-center justify-center rounded-xl bg-pine px-5 font-medium text-sand-50 hover:bg-pine-700">Join the group</a>
+        <Card className="flex flex-col gap-2 border-[#c8e6d6] bg-[#f4fbf7]">
+          <h2 className="font-sans text-lg font-semibold text-[#11241c]">Your cohort group</h2>
+          <p className="text-sm text-[#436153]">Meet the people travelling with you. Your operator shares meeting points and updates here.</p>
+          <a href={d.groupInviteUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center justify-center rounded-xl bg-[#0d6b47] px-5 text-sm font-semibold text-white hover:bg-[#095638]">Join the group</a>
         </Card>
       )}
 
@@ -80,7 +81,7 @@ export default function DocumentsPage() {
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
-  return <div className="mx-auto flex max-w-3xl flex-col gap-6 px-5 py-10">{children}</div>;
+  return <div className="mx-auto flex max-w-4xl flex-col gap-6">{children}</div>;
 }
 
 function ItemHeader({ item }: { item: ChecklistEntry }) {

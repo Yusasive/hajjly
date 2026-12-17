@@ -47,11 +47,15 @@ export default function SupportPage() {
   };
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-6 px-5 py-10">
-      <h1 className="text-3xl font-semibold">Help</h1>
+    <div className="mx-auto flex max-w-4xl flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <p className="text-xs font-bold uppercase tracking-wider text-[#5c7267]">Traveller support</p>
+        <h1 className="font-serif text-2xl font-semibold text-[#11241c] sm:text-3xl">Help &amp; Support</h1>
+        <p className="text-sm text-[#5c7267]">A Hajjly case agent replies directly here and sends you an email or SMS alert.</p>
+      </div>
       <Card>
         <form onSubmit={submit} className="flex flex-col gap-3">
-          <h2 className="font-sans text-lg font-semibold">Ask Hajjly</h2>
+          <h2 className="font-sans text-lg font-semibold text-[#11241c]">Ask Hajjly</h2>
           <Field label="What is it about?" value={subject} onChange={(e) => setSubject(e.target.value)} error={errors.subject} />
           {!!bookings.data?.length && (
             <Select label="Booking (optional)" value={bookingId} onChange={(e) => setBookingId(e.target.value)}>
@@ -61,18 +65,17 @@ export default function SupportPage() {
           )}
           <TextArea label="Your message" className="min-h-32" value={body} onChange={(e) => setBody(e.target.value)} error={errors.body} />
           {error && <Notice tone="error">{error}</Notice>}
-          <Button type="submit" loading={busy}>Send</Button>
-          <p className="text-xs text-ink/60">A Hajjly agent replies here, and we let you know by email or SMS.</p>
+          <Button type="submit" loading={busy}>Send message</Button>
         </form>
       </Card>
       {!!threads.data?.length && (
-        <section className="flex flex-col gap-2">
-          <h2 className="font-sans text-lg font-semibold">Your requests</h2>
+        <section className="flex flex-col gap-2.5">
+          <h2 className="font-sans text-lg font-semibold text-[#11241c]">Your requests</h2>
           {threads.data.map((t) => (
-            <Link key={t.id} href={`/support/${t.id}`} className="flex items-center justify-between gap-3 rounded-2xl border border-ink/10 bg-white p-4 hover:bg-sand-100">
+            <Link key={t.id} href={`/support/${t.id}`} className="flex items-center justify-between gap-3 rounded-2xl border border-[#e4ebe6] bg-white p-4 transition-colors hover:bg-[#f7faf8]">
               <span>
-                <span className="font-medium">{t.subject}</span>
-                <span className="block text-xs text-ink/60">{formatDateTime(t.lastMessageAt)}</span>
+                <span className="font-semibold text-[#11241c]">{t.subject}</span>
+                <span className="block text-xs text-[#5c7267]">{formatDateTime(t.lastMessageAt)}</span>
               </span>
               <StatusBadge status={t.status === 'PENDING_TRAVELLER' ? 'REPLIED' : t.status} />
             </Link>

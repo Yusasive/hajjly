@@ -15,13 +15,15 @@ export default function SupportThreadPage() {
   const queryClient = useQueryClient();
   const thread = useQuery({ queryKey: ['support', id], queryFn: () => api<SupportThreadView>(`/support/threads/${id}`), enabled: !!me.data, refetchInterval: 30_000 });
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-4 px-5 py-10">
-      <Link href="/support" className="text-sm text-pine underline">All requests</Link>
+    <div className="mx-auto flex max-w-4xl flex-col gap-4">
+      <Link href="/support" className="text-xs font-semibold text-[#0d6b47] hover:underline">← All support requests</Link>
       {thread.error && <Notice tone="error">{thread.error instanceof ApiClientError ? thread.error.message : 'Could not load this request.'}</Notice>}
       {thread.data && (
         <>
-          <h1 className="text-2xl font-semibold">{thread.data.subject}</h1>
-          {thread.data.booking && <p className="text-sm text-ink/60">Booking {thread.data.booking.reference}</p>}
+          <div className="flex flex-col gap-1">
+            <h1 className="font-serif text-2xl font-semibold text-[#11241c]">{thread.data.subject}</h1>
+            {thread.data.booking && <p className="text-xs font-semibold uppercase tracking-wider text-[#5c7267]">Booking {thread.data.booking.reference}</p>}
+          </div>
           <SupportConversation thread={thread.data} onReply={async (body) => void queryClient.setQueryData(['support', id], await api<SupportThreadView>(`/support/threads/${id}/messages`, { method: 'POST', body: { body } }))} />
         </>
       )}

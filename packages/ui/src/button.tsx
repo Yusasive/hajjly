@@ -4,9 +4,9 @@ import { cn } from './cn';
 type Variant = 'primary' | 'secondary' | 'ghost';
 
 const variants: Record<Variant, string> = {
-  primary: 'bg-pine text-sand-50 hover:bg-pine-700 disabled:bg-pine/50',
-  secondary: 'border border-ink/15 bg-white text-ink hover:bg-sand-100 disabled:text-ink/40',
-  ghost: 'text-pine underline-offset-4 hover:underline disabled:text-ink/40',
+  primary: 'bg-[#0d6b47] text-white hover:bg-[#095638] disabled:bg-[#0d6b47]/50',
+  secondary: 'border border-[#dce5df] bg-white text-[#11241c] hover:bg-[#f4f8f5] disabled:text-[#11241c]/40',
+  ghost: 'text-[#0d6b47] underline-offset-4 hover:underline disabled:text-[#11241c]/40',
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {

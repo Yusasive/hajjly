@@ -25,9 +25,9 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field({ l
         aria-invalid={error ? true : undefined}
         aria-describedby={[hintId, errorId].filter(Boolean).join(' ') || undefined}
         className={cn(
-          'min-h-12 rounded-xl border bg-white px-4 text-base text-ink placeholder:text-ink/40',
-          'focus:outline-2 focus:outline-offset-1 focus:outline-pine',
-          error ? 'border-clay' : 'border-ink/20',
+          'min-h-11 rounded-xl border bg-white px-3.5 text-sm text-[#11241c] placeholder:text-[#5c7267]/60 transition-colors',
+          'focus:border-[#0d6b47] focus:outline-2 focus:outline-offset-1 focus:outline-[#0d6b47]/30',
+          error ? 'border-[#b91c1c]' : 'border-[#d8e3dc]',
           className,
         )}
         {...props}

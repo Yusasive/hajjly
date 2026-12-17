@@ -58,11 +58,12 @@ export default function PayPage() {
   };
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 px-5 py-10">
-      <div>
-        <p className="text-sm text-ink/60">Booking {b.reference}</p>
-        <h1 className="text-3xl font-semibold">Review and pay</h1>
-        <p className="mt-1 text-ink/70">{b.cohort.title} · your seat is held until {b.holdExpiresAt ? formatDateTime(b.holdExpiresAt) : '—'}</p>
+    <div className="mx-auto flex max-w-4xl flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <Link href={`/bookings/${id}`} className="text-xs font-semibold text-[#0d6b47] hover:underline">← Back to booking</Link>
+        <p className="mt-1 text-xs font-bold uppercase tracking-wider text-[#5c7267]">Booking {b.reference}</p>
+        <h1 className="font-serif text-2xl font-semibold text-[#11241c] sm:text-3xl">Review and pay</h1>
+        <p className="text-sm text-[#5c7267]">{b.cohort.title} · your seat is held until {b.holdExpiresAt ? formatDateTime(b.holdExpiresAt) : '—'}</p>
       </div>
 
       <Card className="flex flex-col gap-3">

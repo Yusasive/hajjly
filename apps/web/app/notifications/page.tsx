@@ -25,23 +25,29 @@ export default function NotificationsPage() {
   const mark = async (id?: string) => queryClient.setQueryData(['notices'], await api<NoticeList>(id ? `/notifications/${id}/read` : '/notifications/read-all', { method: 'POST', body: {} }));
 
   return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-4 px-5 py-10">
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-3xl font-semibold">Notifications</h1>
+    <div className="mx-auto flex max-w-4xl flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <p className="text-xs font-bold uppercase tracking-wider text-[#5c7267]">Inbox</p>
+          <h1 className="font-serif text-2xl font-semibold text-[#11241c] sm:text-3xl">Notifications</h1>
+        </div>
         {!!inbox.data?.unread && <Button variant="ghost" onClick={() => mark()}>Mark all as read</Button>}
       </div>
-      {inbox.data?.items.length === 0 && <Card><p className="text-ink/60">Nothing yet. Updates about your bookings will appear here.</p></Card>}
-      <ul className="flex flex-col gap-2">
+      {inbox.data?.items.length === 0 && <Card><p className="text-sm text-[#5c7267]">Nothing yet. Updates about your bookings, documents, and visa progress will appear here.</p></Card>}
+      <ul className="flex flex-col gap-2.5">
         {inbox.data?.items.map((n) => (
           <li key={n.id}>
             <Link
               href={n.link ?? '#'}
               onClick={() => !n.read && void mark(n.id)}
-              className={cn('block rounded-2xl border p-4 hover:bg-sand-100', n.read ? 'border-ink/10 bg-white' : 'border-pine/30 bg-pine/5')}
+              className={cn(
+                'block rounded-2xl border p-4 transition-colors hover:bg-[#f7faf8]',
+                n.read ? 'border-[#e4ebe6] bg-white' : 'border-[#b9dec9] bg-[#f2faf5]',
+              )}
             >
-              <p className={cn('font-medium', !n.read && 'text-pine')}>{n.subject}</p>
-              <p className="text-sm text-ink/80">{n.body}</p>
-              <p className="mt-1 text-xs text-ink/50">{formatDateTime(n.createdAt)}</p>
+              <p className={cn('text-sm font-semibold', n.read ? 'text-[#11241c]' : 'text-[#0d6b47]')}>{n.subject}</p>
+              <p className="mt-0.5 text-sm text-[#3c5448]">{n.body}</p>
+              <p className="mt-1.5 text-xs text-[#6d8277]">{formatDateTime(n.createdAt)}</p>
             </Link>
           </li>
         ))}

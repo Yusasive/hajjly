@@ -98,35 +98,36 @@ function BookingPage() {
   };
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-6 px-5 py-10">
-      <div>
-        <p className="text-sm text-ink/60">Booking {b.reference}</p>
-        <h1 className="text-3xl font-semibold">{b.cohort.title}</h1>
-        <p className="mt-1 text-ink/70">
+    <div className="mx-auto flex max-w-4xl flex-col gap-6">
+      <div className="flex flex-col gap-1">
+        <Link href="/bookings" className="text-xs font-semibold text-[#0d6b47] hover:underline">← Back to My booking</Link>
+        <p className="mt-1 text-xs font-bold uppercase tracking-wider text-[#5c7267]">Booking {b.reference}</p>
+        <h1 className="font-serif text-2xl font-semibold text-[#11241c] sm:text-3xl">{b.cohort.title}</h1>
+        <p className="text-sm text-[#5c7267]">
           {formatDate(b.cohort.departureDate)} to {formatDate(b.cohort.returnDate)} · {b.cohort.operatorName}
         </p>
       </div>
 
       <Card className="flex flex-col gap-4">
         <div className="flex items-center justify-between">
-          <h2 className="font-sans text-lg font-semibold">What happens next</h2>
+          <h2 className="font-sans text-lg font-semibold text-[#11241c]">What happens next</h2>
           <StatusBadge status={b.status === 'PENDING_APPROVAL' ? (b.application?.status === 'WAITLISTED' ? 'WAITLISTED' : 'PENDING') : b.status === 'PAID' && b.stage ? b.stage : b.status} />
         </div>
-        {confirming ? <p className="text-lg" aria-live="polite">Confirming your payment with Paystack…</p> : <p className="text-lg">{b.nextAction}</p>}
+        {confirming ? <p className="text-base text-[#11241c]" aria-live="polite">Confirming your payment with Paystack…</p> : <p className="text-base text-[#2c4338]">{b.nextAction}</p>}
         {b.status === 'HELD' && b.holdExpiresAt && (
-          <div className="rounded-xl bg-gold/10 p-4">
-            <p className="font-semibold">Pay by {formatDateTime(b.holdExpiresAt)} <span className="font-normal text-ink/70">({countdown})</span></p>
-            <p className="mt-1 text-sm text-ink/70">If the hold ends unpaid, the seat goes back to the cohort. There is no late fee.</p>
+          <div className="rounded-xl border border-[#f0d8a8] bg-[#fffaf0] p-4">
+            <p className="font-semibold text-[#6b420b]">Pay by {formatDateTime(b.holdExpiresAt)} <span className="font-normal text-[#88500b]">({countdown})</span></p>
+            <p className="mt-1 text-sm text-[#7a5219]">If the hold ends unpaid, the seat goes back to the cohort. There is no late fee.</p>
           </div>
         )}
         {b.application?.status === 'DECLINED' && b.application.reviewNote && <Notice>Reason from Hajjly: {b.application.reviewNote}</Notice>}
         {b.status === 'HELD' && (
-          <Link href={`/bookings/${id}/pay`} className="inline-flex min-h-12 items-center justify-center rounded-xl bg-pine px-5 font-medium text-sand-50 hover:bg-pine-700">
+          <Link href={`/bookings/${id}/pay`} className="inline-flex min-h-12 items-center justify-center rounded-xl bg-[#0d6b47] px-5 font-semibold text-white hover:bg-[#095638]">
             Review and pay {money(b.price.total)}
           </Link>
         )}
         {b.status === 'PAID' && (
-          <Link href={`/bookings/${id}/documents`} className="inline-flex min-h-12 items-center justify-center rounded-xl bg-pine px-5 font-medium text-sand-50 hover:bg-pine-700">
+          <Link href={`/bookings/${id}/documents`} className="inline-flex min-h-12 items-center justify-center rounded-xl bg-[#0d6b47] px-5 font-semibold text-white hover:bg-[#095638]">
             {b.stage ? 'Documents and progress' : 'Upload your documents'}
           </Link>
         )}
