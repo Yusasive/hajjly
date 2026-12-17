@@ -1,23 +1,25 @@
 @import 'tailwindcss';
 @source '../../../packages/ui/src';
 
-/* Calm, editorial, trustworthy (TRD 12.3). Contrast checked against WCAG AA. */
+/* Calm, editorial, trustworthy palette aligned with Hajjly_Landing_Page.html. */
 @theme {
-  --color-ink: #1c2421;
-  --color-pine: #1f5a45;
-  --color-pine-700: #17473a;
+  --color-ink: #163b31;
+  --color-pine: #18483a;
+  --color-pine-700: #113629;
   --color-clay: #a63d2a;
-  --color-sand-50: #fbf8f2;
-  --color-sand-100: #f3ede2;
-  --color-sand-200: #e7dccb;
-  --color-gold: #b08a3e;
+  --color-sand-50: #f8f7f2;
+  --color-sand-100: #eef2ea;
+  --color-sand-200: #e1e7de;
+  --color-gold: #9c7c46;
 
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
-  --font-serif: var(--font-fraunces), ui-serif, Georgia, serif;
+  --font-sans: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-lora), ui-serif, Georgia, serif;
 }
 
 html {
   -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+  scroll-padding-top: 92px;
 }
 
 body {
@@ -28,4 +30,62 @@ h1,
 h2,
 h3 {
   @apply font-serif tracking-tight;
+}
+
+/* Geometric Hajjly arch mark used in header, tracker, and footer */
+.hj-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 30px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: -1.8px;
+  color: #113629;
+  white-space: nowrap;
+}
+
+.hj-brand-dot {
+  color: #a48b5a;
+}
+
+.hj-brand-mark {
+  display: inline-block;
+  width: 28px;
+  height: 33px;
+  position: relative;
+  border: 2.5px solid currentColor;
+  border-radius: 16px 16px 4px 4px;
+  color: #18483a;
+}
+
+.hj-brand-mark::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 5px;
+  height: 10px;
+  width: 10px;
+  border: 2px solid #b69559;
+  border-radius: 50%;
+  transform: translateX(-50%);
+}
+
+.hj-brand-mark::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 5px;
+  height: 7px;
+  border-top: 2px solid currentColor;
+  border-radius: 7px 7px 0 0;
+}
+
+.hj-brand-mark span {
+  position: absolute;
+  inset: auto 8px 0;
+  height: 4px;
+  background: currentColor;
+  border-radius: 2px;
 }
