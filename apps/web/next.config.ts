@@ -7,9 +7,9 @@ const csp = [
   "default-src 'self'",
   // Next.js needs inline scripts for hydration; Paystack checkout and Google Identity Services allowed.
   `script-src 'self' 'unsafe-inline' https://js.paystack.co https://accounts.google.com${isDev ? " 'unsafe-eval'" : ''}`,
-  "style-src 'self' 'unsafe-inline' https://accounts.google.com",
+  "style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com",
   "img-src 'self' data: blob: https://*.cloudfront.net https://*.amazonaws.com",
-  "font-src 'self'",
+  "font-src 'self' https://fonts.gstatic.com",
   `connect-src 'self' ${apiOrigin} https://*.amazonaws.com https://api.paystack.co https://accounts.google.com${isDev ? ' http://localhost:4566' : ''}`,
   "frame-src 'self' https://checkout.paystack.com https://accounts.google.com",
   "frame-ancestors 'none'",
