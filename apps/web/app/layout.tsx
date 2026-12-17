@@ -30,7 +30,7 @@ export const viewport: Viewport = { themeColor: '#153e34', width: 'device-width'
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en-NG" className={`${dmSans.variable} ${lora.variable}`}>
+    <html lang="en-NG" data-scroll-behavior="smooth" className={`${dmSans.variable} ${lora.variable}`}>
       <body className="min-h-dvh">
         <a
           href="#main-content"

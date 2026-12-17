@@ -4,9 +4,11 @@ const TZ = 'Africa/Lagos';
 
 export const money = (m: Money) => formatMoney(m);
 
-/** "Wed 10 Mar 2027" for a YYYY-MM-DD date. */
-export function formatDate(ymd: string): string {
-  return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${ymd}T00:00:00Z`));
+/** "Wed 10 Mar 2027" for a YYYY-MM-DD date or full ISO timestamp. */
+export function formatDate(value: string): string {
+  const d = value.includes('T') ? new Date(value) : new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return value;
+  return new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(d);
 }
 
 /** "1 Feb 2027, 23:59" in Lagos time for an ISO timestamp. */
