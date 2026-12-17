@@ -9,11 +9,12 @@ import { communityLabel, formatDate, money, nights } from '@/lib/format';
 
 interface OverviewUser {
   email?: string | null;
+  emailVerified?: boolean;
   firstName?: string | null;
   lastName?: string | null;
-  phone?: string | null;
-  passportName?: string | null;
-  state?: string | null;
+  profession?: string | null;
+  city?: string | null;
+  communityTags?: string[];
   onboardedAt?: string | null;
 }
 
@@ -43,9 +44,9 @@ export function TravellerDiscoveryOverview({ user }: { user: OverviewUser }) {
   // --- Traveller Readiness Analytics ---
   const readinessItems = useMemo(
     () => [
-      { label: 'Email verified', done: !!user.email, href: '/account' },
-      { label: 'Full name & phone', done: !!(user.firstName && user.lastName && user.phone), href: '/onboarding' },
-      { label: 'Passport name & state', done: !!(user.passportName && user.state), href: '/onboarding' },
+      { label: 'Email verified', done: !!user.emailVerified || !!user.email, href: '/account' },
+      { label: 'Full name & city', done: !!(user.firstName && user.lastName && user.city), href: '/account' },
+      { label: 'Profession & communities', done: !!(user.profession && (user.communityTags?.length ?? 0) > 0), href: '/account' },
       { label: 'Privacy notice accepted', done: !!user.onboardedAt, href: '/onboarding' },
       { label: 'Cohort seat reserved', done: false, href: '/cohorts' },
     ],

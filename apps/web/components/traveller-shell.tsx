@@ -1,6 +1,6 @@
 'use client';
 
-import type { BookingView } from '@hajjly/shared';
+import type { BookingView, NoticeList } from '@hajjly/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -115,6 +115,12 @@ export function TravellerShell({ children }: { children: ReactNode }) {
     enabled: isPortal && isTraveller,
   });
 
+  const notices = useQuery({
+    queryKey: ['notices'],
+    queryFn: () => api<NoticeList>('/notifications'),
+    enabled: isPortal && !!me.data,
+  });
+
   if (!isPortal) return <>{children}</>;
 
   // Avoid flashing the portal shell/dashboard before session check or redirect to /auth completes.
@@ -156,23 +162,40 @@ export function TravellerShell({ children }: { children: ReactNode }) {
           <BrandWordmark href="/" />
         </div>
 
-        <nav aria-label="Traveller">
-          <span className="tp-side-label">My pilgrimage</span>
+        <nav aria-label="Traveller" className="flex flex-1 flex-col overflow-y-auto px-3 pb-4">
+          <span className="tp-side-label">Discover</span>
           <Link
             href="/bookings"
             onClick={() => setMenuOpen(false)}
             className={`tp-navlink${pathname === '/bookings' ? ' tp-active' : ''}`}
           >
             <NavIcon kind="home" />
-            Overview
+            <span>Overview</span>
           </Link>
+          <Link
+            href="/cohorts"
+            onClick={() => setMenuOpen(false)}
+            className={`tp-navlink${pathname.startsWith('/cohorts') ? ' tp-active' : ''}`}
+          >
+            <NavIcon kind="search" />
+            <span>Explore cohorts</span>
+          </Link>
+
+          <span className="tp-side-label">My pilgrimage</span>
           <Link
             href={journeyHref}
             onClick={() => setMenuOpen(false)}
-            className={`tp-navlink${pathname.startsWith('/bookings/') && !pathname.endsWith('/documents') && !pathname.endsWith('/pay') ? ' tp-active' : ''}`}
+            className={`tp-navlink justify-between${pathname.startsWith('/bookings/') && !pathname.endsWith('/documents') && !pathname.endsWith('/pay') ? ' tp-active' : ''}`}
           >
-            <NavIcon kind="route" />
-            My journey
+            <span className="flex items-center gap-2.5">
+              <NavIcon kind="route" />
+              <span>My journey</span>
+            </span>
+            {active && (
+              <span className="rounded-full bg-[#eaf6f0] px-2 py-0.5 text-[10px] font-bold text-[#0d6b47]">
+                {active.status === 'HELD' ? 'Held' : active.status === 'PAID' ? 'Active' : '1'}
+              </span>
+            )}
           </Link>
           <Link
             href={docsHref}
@@ -180,7 +203,7 @@ export function TravellerShell({ children }: { children: ReactNode }) {
             className={`tp-navlink${pathname.endsWith('/documents') ? ' tp-active' : ''}`}
           >
             <NavIcon kind="file" />
-            Documents
+            <span>Documents</span>
           </Link>
           <Link
             href={payHref}
@@ -188,44 +211,61 @@ export function TravellerShell({ children }: { children: ReactNode }) {
             className={`tp-navlink${pathname.endsWith('/pay') ? ' tp-active' : ''}`}
           >
             <NavIcon kind="receipt" />
-            Payments
+            <span>Payments</span>
           </Link>
 
-          <span className="tp-side-label">Account</span>
+          <span className="tp-side-label">Account &amp; help</span>
+          <Link
+            href="/account"
+            onClick={() => setMenuOpen(false)}
+            className={`tp-navlink justify-between${pathname.startsWith('/account') ? ' tp-active' : ''}`}
+          >
+            <span className="flex items-center gap-2.5">
+              <NavIcon kind="person" />
+              <span>Profile</span>
+            </span>
+            {!me.data.onboardedAt && (
+              <span className="size-2 rounded-full bg-[#c97a00]" title="Profile incomplete" aria-label="Profile incomplete" />
+            )}
+          </Link>
+          <Link
+            href="/notifications"
+            onClick={() => setMenuOpen(false)}
+            className={`tp-navlink justify-between${pathname.startsWith('/notifications') ? ' tp-active' : ''}`}
+          >
+            <span className="flex items-center gap-2.5">
+              <NavIcon kind="bell" />
+              <span>Notifications</span>
+            </span>
+            {!!notices.data?.unread && (
+              <span className="rounded-full bg-[#0d6b47] px-2 py-0.5 text-[10px] font-bold text-white">
+                {notices.data.unread}
+              </span>
+            )}
+          </Link>
           <Link
             href="/support"
             onClick={() => setMenuOpen(false)}
             className={`tp-navlink${pathname.startsWith('/support') ? ' tp-active' : ''}`}
           >
             <NavIcon kind="headphones" />
-            Support
-          </Link>
-          <Link
-            href="/account"
-            onClick={() => setMenuOpen(false)}
-            className={`tp-navlink${pathname.startsWith('/account') ? ' tp-active' : ''}`}
-          >
-            <NavIcon kind="person" />
-            Profile
-          </Link>
-          <Link
-            href="/notifications"
-            onClick={() => setMenuOpen(false)}
-            className={`tp-navlink${pathname.startsWith('/notifications') ? ' tp-active' : ''}`}
-          >
-            <NavIcon kind="bell" />
-            Notifications
+            <span>Support</span>
           </Link>
         </nav>
 
         <div className="tp-side-bottom">
-          <Link href="/cohorts" onClick={() => setMenuOpen(false)} className="tp-navlink">
-            <NavIcon kind="search" />
-            Explore cohorts
-          </Link>
-          <button type="button" onClick={logout} className="tp-navlink text-left">
+          <div className="mb-2 flex items-center gap-2.5 rounded-xl border border-[#e6ede8] bg-[#f7faf8] px-3 py-2.5">
+            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#0d6b47] text-xs font-bold text-white">
+              {initials}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-[#11241c]">{fullName}</p>
+              <p className="truncate text-[11px] text-[#52645d]">{me.data.email ?? me.data.phone ?? 'Traveller'}</p>
+            </div>
+          </div>
+          <button type="button" onClick={logout} className="tp-navlink w-full text-left">
             <NavIcon kind="door" />
-            Sign out
+            <span>Sign out</span>
           </button>
         </div>
       </aside>
