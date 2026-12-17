@@ -4,6 +4,7 @@ import { Button, Card } from '@hajjly/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { AccountSecurity } from '@/components/account-security';
 import { NotificationSettings } from '@/components/notification-settings';
 import { api } from '@/lib/api';
 import { homeFor } from '@/lib/routing';
@@ -55,6 +56,7 @@ export default function AccountPage() {
       <div className="mt-6">
         <NotificationSettings />
       </div>
+      <AccountSecurity />
     </div>
   );
 }

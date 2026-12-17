@@ -3,7 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import type { Role } from '@prisma/client';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
-import { MFA_ROLES } from '@hajjly/shared';
+import { MFA_ROLES, type ActiveSessionView } from '@hajjly/shared';
 import { AuditService } from '../../../platform/audit/audit.service';
 import { requestContext } from '../../../platform/context/request-context';
 import { ApiError } from '../../../platform/http/api-error';
@@ -106,6 +106,30 @@ export class SessionService {
       select: { familyId: true },
     });
     for (const f of families) await this.revokeFamily(f.familyId, userId, action);
+  }
+
+  async revokeOtherFamilies(userId: string, keepFamilyId: string, action: string): Promise<void> {
+    const families = await this.prisma.refreshToken.findMany({
+      where: { userId, revokedAt: null, familyId: { not: keepFamilyId } },
+      distinct: ['familyId'],
+      select: { familyId: true },
+    });
+    for (const f of families) await this.revokeFamily(f.familyId, userId, action);
+  }
+
+  async listActiveForUser(userId: string, currentFamilyId: string): Promise<ActiveSessionView[]> {
+    const rows = await this.prisma.refreshToken.findMany({
+      where: { userId, revokedAt: null, rotatedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((r) => ({
+      familyId: r.familyId,
+      current: r.familyId === currentFamilyId,
+      ip: r.ip,
+      userAgent: r.userAgent,
+      lastActiveAt: r.createdAt.toISOString(),
+      expiresAt: r.expiresAt.toISOString(),
+    }));
   }
 
   async isFamilyRevoked(familyId: string): Promise<boolean> {

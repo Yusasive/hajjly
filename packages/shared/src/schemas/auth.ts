@@ -49,6 +49,29 @@ export const resetPasswordSchema = z.object({
 });
 export type ResetPasswordInput = z.input<typeof resetPasswordSchema>;
 
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Enter your current password.').max(128),
+  newPassword: passwordSchema,
+});
+export type ChangePasswordInput = z.input<typeof changePasswordSchema>;
+
+export interface ActiveSessionView {
+  familyId: string;
+  current: boolean;
+  ip: string | null;
+  userAgent: string | null;
+  lastActiveAt: string;
+  expiresAt: string;
+}
+
+export interface DataExportResponse {
+  exportedAt: string;
+  profile: Omit<MeResponse, 'consents'>;
+  consents: Array<{ type: string; version: string; granted: boolean; createdAt: string }>;
+  bookings: Array<{ id: string; reference: string; status: string; createdAt: string }>;
+  supportThreads: Array<{ id: string; subject: string; status: string; createdAt: string }>;
+}
+
 export const googleAuthSchema = z.object({
   idToken: z.string().min(20, 'Invalid Google token.').max(4096),
 });

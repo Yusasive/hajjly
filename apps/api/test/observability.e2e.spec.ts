@@ -10,6 +10,7 @@ describe('M7 observability alerts (TRD Section 15)', () => {
   let prisma: PrismaService;
   let config: AppConfig;
   let monitor: OpsMonitorService;
+  let flushRedis: () => Promise<string>;
   let closeApp: () => Promise<void>;
 
   beforeAll(async () => {
@@ -17,6 +18,7 @@ describe('M7 observability alerts (TRD Section 15)', () => {
     prisma = ctx.app.get(PrismaService);
     config = ctx.app.get<AppConfig>(APP_CONFIG);
     monitor = new OpsMonitorService(config, prisma);
+    flushRedis = () => ctx.redis.flushdb();
     closeApp = () => ctx.app.close();
   });
 
@@ -26,6 +28,7 @@ describe('M7 observability alerts (TRD Section 15)', () => {
   });
 
   beforeEach(async () => {
+    await flushRedis();
     await prisma.notification.deleteMany();
     await prisma.reconciliationItem.deleteMany();
     await prisma.reconciliationRun.deleteMany();

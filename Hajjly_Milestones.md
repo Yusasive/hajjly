@@ -321,4 +321,16 @@ The TRD plan has no buffer: every sprint is full and sprint 8 carries both UAT a
 - **The pilot operator's Paystack subaccount.** If it is not confirmed by week 2, M4 is at risk and the payment design changes.
 - **External dependencies in M7 and M8** (pen test booking, WhatsApp template approval, licensing). Book the pen test by week 8 and submit WhatsApp templates in sprint 3.
 
-Recommendation: either add a two-week buffer sprint between M7 and M8 (launch at week 18), or agree now which M6 items can slip to just after launch without breaking an acceptance criterion (for example the template editor UI, with templates edited by seed data at first).
+## 6. International Standards Strengthening Roadmap (S1–S6)
+
+Added 17 December 2026 after completing the Email+Password/Google SSO auth refactor, multi-page public site, and 4 role portals (Traveller, Operator, Agent, Super Admin):
+
+| # | Track | Status | Key Deliverables |
+|---|---|---|---|
+| **S1** | Architecture & Contracts | In progress | Zero-downtime migration lint (`pnpm check:migrations`), expired token/idempotency housekeeping job (done); OpenAPI 3.1 spec generation, outbox DLQ replay, TRD/Architecture doc sync (next) |
+| **S2** | Security & Compliance (ASVS L2 + NDPA) | In progress | Local Google JWKS RS256 verification, 5-attempt login lockout, change password, active sessions list & revoke-all, NDPA `GET /me/export` DSAR download (done); full RBAC/IDOR matrix, staff invite set-password email, external pen test (next) |
+| **S3** | Engineering & Resilience | In progress | Styled Next.js `error.tsx` & `not-found.tsx` boundaries (done); full Sentry SDK wiring + source maps, provider circuit breakers, `EXPLAIN ANALYZE` DB index audit (next) |
+| **S4** | QA, Browser E2E & Accessibility | Planned | Playwright AC1–AC11 E2E suite, `@axe-core/playwright` WCAG 2.1 AA CI gate, cross-browser Safari/Android cookie check, k6 staging load & chaos drills |
+| **S5** | UI/UX Unification & i18n | Planned | Unify remaining detail screens (`/bookings/[id]/*`, `/operator/*`, `/staff/*`) with emerald portal tokens, consolidate `@hajjly/ui`, i18n locale scaffolding |
+| **S6** | Cloud Operations, SRE & Go-Live | Planned | Staging & separate Production AWS Terraform apply, live provider verification, RDS PITR restore drill, CloudWatch alarm fire-drill, incident runbooks (`docs/runbooks/`), Pilot UAT |
+

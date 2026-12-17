@@ -237,6 +237,54 @@ describe('Auth and identity (Email+Password & Google SSO)', () => {
     expect(bearer.status).toBe(200);
   });
 
+  it('locks login for 15 minutes after 5 failed password attempts', async () => {
+    const client = await new Client(app).init();
+    const email = uniqueEmail('lockout');
+    await client.signIn(messages, email, 'StrongPass1!');
+    await client.post('/auth/logout');
+
+    for (let i = 0; i < 5; i++) {
+      const fail = await client.post('/auth/login', { email, password: 'WrongPassword1!' });
+      expect(fail.status).toBe(401);
+    }
+
+    const locked = await client.post('/auth/login', { email, password: 'StrongPass1!' });
+    expect(locked.status).toBe(429);
+    expect(locked.body.error.code).toBe('ACCOUNT_LOCKED');
+  });
+
+  it('changes password, lists active sessions, revokes other devices, and exports NDPA data', async () => {
+    const email = uniqueEmail('sec');
+    const device1 = await new Client(app).init();
+    const s1 = await device1.signIn(messages, email, 'InitialPass1!');
+    const device1Access = cookieFrom(s1, 'hj_at')!;
+
+    const device2 = await new Client(app).init();
+    await device2.post('/auth/login', { email, password: 'InitialPass1!' });
+
+    // Both sessions appear in /me/sessions
+    const list1 = await device2.get('/me/sessions');
+    expect(list1.status).toBe(200);
+    expect(list1.body.length).toBe(2);
+    expect(list1.body.some((x: { current: boolean }) => x.current)).toBe(true);
+
+    // Changing password from device2 keeps device2 alive and revokes device1
+    const changed = await device2.post('/me/password', { currentPassword: 'InitialPass1!', newPassword: 'UpdatedPass2!' });
+    expect(changed.status).toBe(204);
+    expect((await device2.get('/me')).status).toBe(200);
+    expect((await request(app.getHttpServer()).get('/api/v1/me').set('Cookie', `hj_at=${device1Access}`)).status).toBe(401);
+
+    // NDPA DSAR export includes profile + consents, excludes secrets, and writes DATA_EXPORTED audit row
+    const exported = await device2.get('/me/export');
+    expect(exported.status).toBe(200);
+    expect(exported.body.profile).toMatchObject({ email, role: 'TRAVELLER' });
+    expect(exported.body.profile.passwordHash).toBeUndefined();
+    expect(exported.body.profile.mfaSecret).toBeUndefined();
+    expect(Array.isArray(exported.body.consents)).toBe(true);
+    expect(Array.isArray(exported.body.bookings)).toBe(true);
+    expect(await prisma.auditLog.count({ where: { action: 'DATA_EXPORTED', entityId: exported.body.profile.id } })).toBe(1);
+  });
+
   it('reports health', async () => {
     const res = await request(app.getHttpServer()).get('/api/v1/health');
     expect(res.body).toEqual({ status: 'ok', database: 'ok', redis: 'ok' });

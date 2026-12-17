@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma, type Role, type User } from '@prisma/client';
-import { CONSENT_VERSIONS, MFA_ROLES, type ConsentType, type MeResponse, type RecordConsent } from '@hajjly/shared';
+import { CONSENT_VERSIONS, MFA_ROLES, type ConsentType, type DataExportResponse, type MeResponse, type RecordConsent } from '@hajjly/shared';
 import type { z } from 'zod';
 import type { updateProfileSchema } from '@hajjly/shared';
 import type { GoogleIdentity } from '../../../integrations/google/google-auth.provider';
@@ -126,6 +126,50 @@ export class UsersService {
       await this.audit.record(tx, { action: 'PASSWORD_RESET', entityType: 'User', entityId: userId, actorId: userId, actorRole: user.role });
       return user;
     });
+  }
+
+  async findById(userId: string): Promise<User | null> {
+    return this.prisma.user.findUnique({ where: { id: userId } });
+  }
+
+  /** NDPA DSAR export: structured personal data snapshot with audit trail (never includes passwordHash/mfaSecret). */
+  async exportUserData(userId: string): Promise<DataExportResponse> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        consents: { orderBy: { createdAt: 'desc' } },
+        bookings: { select: { id: true, reference: true, status: true, createdAt: true }, orderBy: { createdAt: 'desc' } },
+        supportThreads: { select: { id: true, subject: true, status: true, createdAt: true }, orderBy: { createdAt: 'desc' } },
+      },
+    });
+    if (!user) throw ApiError.unauthenticated();
+
+    await this.prisma.$transaction((tx) =>
+      this.audit.record(tx, { action: 'DATA_EXPORTED', entityType: 'User', entityId: userId, actorId: userId, actorRole: user.role }),
+    );
+
+    return {
+      exportedAt: new Date().toISOString(),
+      profile: {
+        id: user.id,
+        role: user.role,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        phone: user.phone,
+        email: user.email,
+        phoneVerified: user.phoneVerified,
+        emailVerified: user.emailVerified,
+        profession: user.profession,
+        city: user.city,
+        interests: user.interests,
+        communityTags: user.communityTags,
+        onboardedAt: user.onboardedAt?.toISOString() ?? null,
+        operatorId: user.operatorId,
+      },
+      consents: user.consents.map((c) => ({ type: c.type, version: c.version, granted: c.granted, createdAt: c.createdAt.toISOString() })),
+      bookings: user.bookings.map((b) => ({ id: b.id, reference: b.reference, status: b.status, createdAt: b.createdAt.toISOString() })),
+      supportThreads: user.supportThreads.map((t) => ({ id: t.id, subject: t.subject, status: t.status, createdAt: t.createdAt.toISOString() })),
+    };
   }
 
   async getMe(userId: string): Promise<MeResponse> {

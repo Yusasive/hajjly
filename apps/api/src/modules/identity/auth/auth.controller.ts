@@ -19,11 +19,13 @@ import {
 } from '@hajjly/shared';
 import type { User } from '@prisma/client';
 import type { Request, Response } from 'express';
+import Redis from 'ioredis';
 import { z } from 'zod';
 import { GOOGLE_AUTH_PROVIDER, type GoogleAuthProvider } from '../../../integrations/google/google-auth.provider';
 import { APP_CONFIG, AppConfig } from '../../../platform/config/config';
 import { ApiError } from '../../../platform/http/api-error';
 import { ZodPipe } from '../../../platform/http/zod.pipe';
+import { REDIS } from '../../../platform/redis/redis.module';
 import { UsersService } from '../users/users.service';
 import { clearSessionCookies, COOKIE, setCsrfCookie, setSessionCookies } from './cookies';
 import { Public } from './decorators';
@@ -34,6 +36,9 @@ import { SessionService } from './session.service';
 
 const refreshBodySchema = z.object({ refreshToken: z.string().min(20).optional() }).default({});
 
+const LOGIN_MAX_FAILURES = 5;
+const LOGIN_LOCK_SECONDS = 15 * 60;
+
 @Public()
 @Controller('auth')
 export class AuthController {
@@ -43,6 +48,7 @@ export class AuthController {
     private readonly users: UsersService,
     private readonly mfa: MfaService,
     @Inject(GOOGLE_AUTH_PROVIDER) private readonly google: GoogleAuthProvider,
+    @Inject(REDIS) private readonly redis: Redis,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -89,15 +95,30 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(@Body(new ZodPipe(loginSchema)) body: ReturnType<typeof loginSchema.parse>, @Res({ passthrough: true }) res: Response): Promise<SignInResult> {
+    const lockKey = `login:lock:${body.email}`;
+    const failKey = `login:fail:${body.email}`;
+    const lockTtl = await this.redis.ttl(lockKey);
+    if (lockTtl > 0) {
+      const mins = Math.max(1, Math.ceil(lockTtl / 60));
+      throw new ApiError('ACCOUNT_LOCKED', `Too many failed sign-in attempts. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`, HttpStatus.TOO_MANY_REQUESTS, {
+        retryAfterSeconds: lockTtl,
+      });
+    }
+
     const user = await this.users.findByEmail(body.email);
     if (!user || !user.passwordHash) {
       await dummyPasswordVerify(body.password);
+      await this.recordLoginFailure(failKey, lockKey);
       throw new ApiError('INVALID_CREDENTIALS', 'Invalid email or password.', HttpStatus.UNAUTHORIZED);
     }
     const ok = await verifyPassword(body.password, user.passwordHash);
     if (!ok) {
+      await this.recordLoginFailure(failKey, lockKey);
       throw new ApiError('INVALID_CREDENTIALS', 'Invalid email or password.', HttpStatus.UNAUTHORIZED);
     }
+
+    await this.redis.del(failKey);
+
     if (user.status !== 'ACTIVE') {
       throw ApiError.forbidden('This account is suspended. Contact support.');
     }
@@ -108,6 +129,15 @@ export class AuthController {
       throw new ApiError('EMAIL_NOT_VERIFIED', 'Please verify your email address before signing in.', HttpStatus.FORBIDDEN, { email: user.email });
     }
     return this.startSession(user, res);
+  }
+
+  private async recordLoginFailure(failKey: string, lockKey: string): Promise<void> {
+    const count = await this.redis.incr(failKey);
+    if (count === 1) await this.redis.expire(failKey, LOGIN_LOCK_SECONDS);
+    if (count >= LOGIN_MAX_FAILURES) {
+      await this.redis.set(lockKey, '1', 'EX', LOGIN_LOCK_SECONDS);
+      await this.redis.del(failKey);
+    }
   }
 
   /** Traveller sign-in or sign-up with a Google ID token. Refused for staff and operator roles. */
