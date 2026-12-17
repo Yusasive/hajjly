@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { ReceiptLink } from '@hajjly/shared';
 import { EMAIL_PROVIDER, type EmailProvider } from '../../../integrations/email/email.provider';
+import { renderHajjlyEmail } from '../../../integrations/email/email-template';
 import { FILE_STORAGE, type FileStorage } from '../../../integrations/storage/file-storage';
 import { ApiError } from '../../../platform/http/api-error';
 import { PrismaService } from '../../../platform/prisma/prisma.service';
@@ -60,6 +61,22 @@ export class ReceiptsService {
           to,
           subject: `Your Hajjly receipt ${p.receiptNumber}`,
           text: `Assalamu alaikum,\n\nWe received your payment for ${b.cohort.title} (booking ${b.reference}). Your seat is confirmed. Your receipt is attached.\n\nNext: upload your documents from your booking page.\n\nHajjly`,
+          html: renderHajjlyEmail({
+            eyebrow: 'Payment Receipt',
+            title: 'Your seat is confirmed',
+            paragraphs: [
+              'Assalamu alaikum,',
+              `We have received your payment for ${b.cohort.title}. Your PDF receipt is attached to this email and is also available anytime on your booking page.`,
+              'Next step: upload your passport, photo, and required travel documents from your dashboard so our agents can begin your visa review.',
+            ],
+            details: [
+              { label: 'Receipt number', value: p.receiptNumber },
+              { label: 'Booking reference', value: b.reference },
+              { label: 'Cohort', value: b.cohort.title },
+              { label: 'Payment method', value: p.method === 'PAYSTACK' ? 'Paystack' : 'Bank transfer to operator' },
+            ],
+            footnote: 'Keep this receipt for your records. Package funds are settled directly to your licensed operator.',
+          }),
           attachments: [{ filename: `${p.receiptNumber}.pdf`, content: pdf, contentType: 'application/pdf' }],
         });
       } catch (err) {

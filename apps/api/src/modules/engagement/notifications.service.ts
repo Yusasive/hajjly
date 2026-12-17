@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma, type Notification } from '@prisma/client';
 import { OPTIONAL_CHANNELS, renderTemplate, templateDefinition, type Channel, type NoticeList, type NotificationPrefs, type OptionalChannel } from '@hajjly/shared';
 import { EMAIL_PROVIDER, type EmailProvider } from '../../integrations/email/email.provider';
+import { renderHajjlyEmail } from '../../integrations/email/email-template';
 import type { DeliveryReport } from '../../integrations/messaging/delivery-reports';
 import { WHATSAPP_PROVIDER, type WhatsAppProvider } from '../../integrations/messaging/whatsapp.provider';
 import { SMS_PROVIDER, type SmsProvider } from '../../integrations/sms/sms.provider';
@@ -93,7 +94,16 @@ export class NotificationsService {
 
     await this.prisma.notification.update({ where: { id: n.id }, data: { attempts: { increment: 1 } } });
     let providerRef: string | undefined;
-    if (n.channel === 'EMAIL') providerRef = (await this.email.send({ to: contact.email!, subject: subject ?? 'Hajjly', text: body })).providerRef;
+    if (n.channel === 'EMAIL') {
+      const title = subject ?? 'Hajjly update';
+      const html = renderHajjlyEmail({
+        eyebrow: 'Journey Update',
+        title,
+        paragraphs: body.split(/\n{2,}/),
+        cta: { label: 'Open Hajjly', url: `${this.config.WEB_ORIGIN}/bookings` },
+      });
+      providerRef = (await this.email.send({ to: contact.email!, subject: title, text: body, html })).providerRef;
+    }
     else if (n.channel === 'SMS') providerRef = (await this.sms.send({ to: contact.phone!, body, kind: 'TRANSACTIONAL' })).providerRef;
     else if (n.channel === 'WHATSAPP') {
       providerRef = (await this.whatsapp.send({ to: contact.phone!, template: n.templateKey.toLowerCase(), language: this.config.WHATSAPP_LANGUAGE, params: body.split('|').map((s) => s.trim()) })).providerRef;

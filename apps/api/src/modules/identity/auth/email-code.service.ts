@@ -3,6 +3,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import Redis from 'ioredis';
 import type { CodeRequestResult } from '@hajjly/shared';
 import { EMAIL_PROVIDER, EmailProvider } from '../../../integrations/email/email.provider';
+import { renderHajjlyEmail } from '../../../integrations/email/email-template';
 import { APP_CONFIG, AppConfig } from '../../../platform/config/config';
 import { ApiError } from '../../../platform/http/api-error';
 import { REDIS } from '../../../platform/redis/redis.module';
@@ -51,12 +52,32 @@ export class EmailCodeService {
         to: emailAddress,
         subject: `Verify your Hajjly email: ${code}`,
         text: `Your Hajjly verification code is ${code}. It expires in 10 minutes. Do not share it with anyone.`,
+        html: renderHajjlyEmail({
+          eyebrow: 'Email Verification',
+          title: 'Verify your email address',
+          paragraphs: [
+            'Assalamu alaikum,',
+            'Enter the 6-digit verification code below to finish creating your Hajjly account and start exploring curated Hajj and Umrah cohorts.',
+          ],
+          code: { value: code, expiresLabel: 'Valid for 10 minutes · One-time use' },
+          footnote: 'If you did not create a Hajjly account, you can safely ignore this email.',
+        }),
       });
     } else {
       await this.email.send({
         to: emailAddress,
         subject: `Reset your Hajjly password: ${code}`,
         text: `Your Hajjly password reset code is ${code}. It expires in 10 minutes. If you did not request this, you can ignore this email.`,
+        html: renderHajjlyEmail({
+          eyebrow: 'Password Reset',
+          title: 'Reset your password',
+          paragraphs: [
+            'Assalamu alaikum,',
+            'We received a request to reset the password for your Hajjly account. Enter the 6-digit code below on the sign-in page to choose a new password.',
+          ],
+          code: { value: code, expiresLabel: 'Valid for 10 minutes · One-time use' },
+          footnote: 'If you did not request a password reset, you can safely ignore this email — your password will remain unchanged.',
+        }),
       });
     }
 
@@ -84,6 +105,21 @@ export class EmailCodeService {
       to: emailAddress,
       subject: `You're invited to Hajjly (${roleLabel}) — set your password`,
       text: `${greeting}\n\nAn administrator has invited you to Hajjly as a ${roleLabel}.\n\nTo activate your account:\n1. Visit ${this.config.WEB_ORIGIN}/auth and choose "Forgot password?"\n2. Enter your email (${emailAddress}). Your 6-digit setup code is ${code}.\n3. Choose a strong password, then sign in and enrol your authenticator app.\n\nThis code expires in 24 hours. If it expires, you can request a new one on the sign-in page.`,
+      html: renderHajjlyEmail({
+        eyebrow: 'Team Invitation',
+        title: `You're invited to Hajjly`,
+        paragraphs: [
+          greeting,
+          `An administrator has invited you to join Hajjly as a ${roleLabel}. Use the setup code below on the sign-in page ("Forgot password?") to choose your password, then enrol your authenticator app on first sign-in.`,
+        ],
+        code: { value: code, expiresLabel: 'Valid for 24 hours · One-time use' },
+        details: [
+          { label: 'Account email', value: emailAddress },
+          { label: 'Assigned role', value: role },
+        ],
+        cta: { label: 'Set up your account', url: `${this.config.WEB_ORIGIN}/auth` },
+        footnote: 'If this setup code expires, simply click "Forgot password?" on the sign-in page to request a fresh code.',
+      }),
     });
   }
 
