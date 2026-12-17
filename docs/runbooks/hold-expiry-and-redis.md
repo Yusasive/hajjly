@@ -26,7 +26,17 @@
   aws ecs update-service --cluster hajjly-production --service worker --force-new-deployment
   ```
 - **Queue backlog spike (e.g. cohort cancellation notifications):** Scale worker tasks temporarily (`--desired-count 2`) until `QUEUE_BACKLOG` clears, then scale back to 1.
-- **Outbox poison-pill row:** Inspect the oldest unpublished `OutboxEvent` (`attempts`, `lastError`). Fix the underlying provider/config issue; the relay retries automatically with backoff.
+- **Outbox poison-pill row or failed BullMQ jobs:** Use the outbox DLQ CLI to inspect and replay safely (every replay is recorded in `AuditLog`):
+  ```bash
+  # Inspect stuck outbox rows and failed jobs across all queues
+  pnpm --filter @hajjly/api outbox:dlq -- inspect --limit 50 --queue all
+
+  # Replay a single outbox event after fixing the root cause
+  pnpm --filter @hajjly/api outbox:dlq -- replay --id <outboxId> --reason "INC-123 root cause fixed"
+
+  # Or retry failed jobs in a specific BullMQ queue
+  pnpm --filter @hajjly/api outbox:dlq -- retry-queue --queue notifications --limit 25
+  ```
 
 ## 4. Verification
 - Confirm `OUTBOX_LAG` and `QUEUE_BACKLOG` alarms return to `OK`.

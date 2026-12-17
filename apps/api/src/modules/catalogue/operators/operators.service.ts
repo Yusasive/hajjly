@@ -104,11 +104,12 @@ export class OperatorsService {
   }
 
   async addUser(operatorId: string, input: AddOperatorUser & { email: string }): Promise<OperatorView> {
-    await this.prisma.$transaction(async (tx) => {
+    const invited = await this.prisma.$transaction(async (tx) => {
       const op = await tx.operator.findUnique({ where: { id: operatorId } });
       if (!op) throw ApiError.notFound('Operator not found.');
-      await this.staffUsers.invite(tx, { ...input, role: 'OPERATOR', operatorId });
+      return this.staffUsers.invite(tx, { ...input, role: 'OPERATOR', operatorId });
     });
+    await this.staffUsers.sendInviteEmail(invited);
     return this.get(operatorId);
   }
 }

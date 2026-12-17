@@ -1,9 +1,10 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { Prisma, type Role, type User } from '@prisma/client';
 import type { StaffUserView } from '@hajjly/shared';
 import { AuditService } from '../../../platform/audit/audit.service';
 import { ApiError } from '../../../platform/http/api-error';
 import { PrismaService, type Tx } from '../../../platform/prisma/prisma.service';
+import { EmailCodeService } from '../auth/email-code.service';
 import { SessionService } from '../auth/session.service';
 import { UserStatusStateMachine } from './user-status.state-machine';
 
@@ -17,15 +18,19 @@ export interface InviteUser {
 
 /**
  * Staff and operator accounts are created by an admin, never by sign-up. They
- * sign in with an email code and then TOTP (TRD 9.1).
+ * receive an automatic set-password email on invite and sign in with email +
+ * password + TOTP MFA.
  */
 @Injectable()
 export class StaffUsersService {
+  private readonly logger = new Logger(StaffUsersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly status: UserStatusStateMachine,
     private readonly sessions: SessionService,
+    private readonly codes: EmailCodeService,
   ) {}
 
   /** Used by the Catalogue context for operator users, inside its own transaction. */
@@ -41,13 +46,25 @@ export class StaffUsersService {
     return user;
   }
 
+  /** Sends the set-password invite email after the DB transaction commits. */
+  async sendInviteEmail(user: Pick<User, 'id' | 'email' | 'firstName' | 'role'>): Promise<void> {
+    if (!user.email) return;
+    try {
+      await this.codes.sendInviteSetPassword(user.email, user.firstName, user.role);
+    } catch (err) {
+      this.logger.warn({ err, userId: user.id }, 'Failed to send invite set-password email; user can use Forgot password');
+    }
+  }
+
   async listStaff(): Promise<StaffUserView[]> {
     const users = await this.prisma.user.findMany({ where: { role: { in: ['AGENT', 'ADMIN'] } }, orderBy: { createdAt: 'asc' } });
     return users.map(toStaffView);
   }
 
   async createStaff(input: InviteUser): Promise<StaffUserView> {
-    return toStaffView(await this.prisma.$transaction((tx) => this.invite(tx, input)));
+    const user = await this.prisma.$transaction((tx) => this.invite(tx, input));
+    await this.sendInviteEmail(user);
+    return toStaffView(user);
   }
 
   async setStatus(actorId: string, userId: string, to: 'ACTIVE' | 'SUSPENDED'): Promise<StaffUserView> {

@@ -14,8 +14,10 @@
     "check:schema": "node scripts/schema-lint.mjs",
     "check:ui": "node scripts/ui-audit.mjs",
     "check:migrations": "node scripts/migration-lint.mjs",
+    "check:openapi": "node scripts/generate-openapi.mjs --check",
+    "openapi:generate": "node scripts/generate-openapi.mjs",
     "check:arch": "pnpm --filter @hajjly/api lint",
-    "check": "pnpm check:schema && pnpm check:ui && pnpm check:migrations && pnpm check:arch",
+    "check": "pnpm check:schema && pnpm check:ui && pnpm check:migrations && pnpm check:openapi && pnpm check:arch",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down"
   },

@@ -63,6 +63,30 @@ export class EmailCodeService {
     return { resendAfterSeconds: CODE_POLICY.resendSeconds, expiresInSeconds: CODE_POLICY.ttlSeconds };
   }
 
+  /**
+   * Sends a 24-hour set-password code to a newly invited staff or operator user.
+   * Uses the RESET_PASSWORD code key so the recipient can complete onboarding
+   * directly via POST /auth/password/reset.
+   */
+  async sendInviteSetPassword(emailAddress: string, firstName: string | null, role: string): Promise<void> {
+    const id = `RESET_PASSWORD:${emailAddress}`;
+    const ttlSeconds = 24 * 3600;
+    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    await this.redis
+      .multi()
+      .set(`ecode:code:${id}`, this.hash(id, code), 'EX', ttlSeconds)
+      .del(`ecode:attempts:${id}`)
+      .exec();
+
+    const greeting = firstName ? `Hello ${firstName},` : 'Hello,';
+    const roleLabel = role.toLowerCase();
+    await this.email.send({
+      to: emailAddress,
+      subject: `You're invited to Hajjly (${roleLabel}) — set your password`,
+      text: `${greeting}\n\nAn administrator has invited you to Hajjly as a ${roleLabel}.\n\nTo activate your account:\n1. Visit ${this.config.WEB_ORIGIN}/auth and choose "Forgot password?"\n2. Enter your email (${emailAddress}). Your 6-digit setup code is ${code}.\n3. Choose a strong password, then sign in and enrol your authenticator app.\n\nThis code expires in 24 hours. If it expires, you can request a new one on the sign-in page.`,
+    });
+  }
+
   /** Verifies and consumes the code. A code can be used once. */
   async verify(purpose: EmailCodePurpose, emailAddress: string, code: string): Promise<void> {
     const id = `${purpose}:${emailAddress}`;
