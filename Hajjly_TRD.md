@@ -1,7 +1,7 @@
 # Hajjly: Technical Requirements Document
 
-**Version:** 1.7
-**Date:** 4 December 2026
+**Version:** 1.8
+**Date:** 17 December 2026
 **Owner:** Yusuf Abdullahi Temidayo
 **Status:** Draft for engineering review
 **Related:** Hajjly Product Requirements Document v1.1 (Hajjly_PRD.md), Hajjly Architecture Strategy v1.0 (Hajjly_Architecture.md)
@@ -91,6 +91,14 @@
   - Items are resolved with a note and never changed to MATCHED.
 - **Support:** OPEN, PENDING_TRAVELLER and RESOLVED. A staff reply assigns the thread to that agent if it has no assignee. A traveller writing again reopens a resolved thread.
 - **Terraform:** WhatsApp and Termii webhook secrets are only referenced when switched on (`whatsapp_provider`, `termii_delivery_reports`), because ECS will not start a task that references a missing secret key.
+
+**Changes in 1.8 (Auth/UI refactor & International Standards Strengthening S1–S5, 17 Dec 2026):**
+- **Authentication:** Travellers sign up and sign in with **Email + Password** (`scrypt`, 6-digit email verification code, forgot/reset password) or **Google SSO** (verified locally against Google's RS256 JWKS with issuer/audience checks). Staff (`ADMIN`, `AGENT`) and Operators (`OPERATOR`) sign in with **Email + Password + TOTP MFA** and receive an automatic 24-hour set-password invite email on creation. Passwordless OTP sign-in is removed.
+- **Account security & NDPA:** 5 consecutive failed logins trigger a 15-minute Redis lockout (`429 ACCOUNT_LOCKED`). Users can change passwords (`POST /me/password`), view/revoke active sessions (`GET /me/sessions`, `POST /me/sessions/revoke-all`), and download their NDPA data export (`GET /me/export`, audited as `DATA_EXPORTED`).
+- **API contracts & CI guardrails:** Deterministic OpenAPI 3.1.0 spec (`docs/openapi.json`) generated from NestJS controllers and verified on every PR (`pnpm check:openapi`), alongside zero-downtime migration linting (`pnpm check:migrations`), AC10 schema & UI audits (`pnpm check:schema`, `pnpm check:ui`), and architecture/dependency linting (`pnpm check:arch`).
+- **Observability & resilience:** `x-request-id` propagates through `OutboxEvent` payloads into BullMQ worker `RequestContext`; Paystack and Termii adapters are wrapped in a `CircuitBreaker` (5 transient failures → 30s open → half-open probe); PII-scrubbed Sentry Envelope reporting is wired across API 5xx, worker failures, and `apps/web/app/error.tsx`; expired `IdempotencyKey` and >30d revoked `RefreshToken` rows are pruned by `HousekeepingService`; outbox/BullMQ DLQ inspection & audited replay is provided via `pnpm --filter @hajjly/api outbox:dlq`.
+- **Web UI, QA & WCAG 2.1 AA:** Multi-page public site (`/`, `/how-it-works`, `/why-hajjly`, `/faq`), unified emerald design system across `@hajjly/ui` and all 4 role portals (Traveller, Operator, Agent, Super Admin), plus a Playwright desktop + mobile E2E & `@axe-core/playwright` WCAG 2.1 AA CI gate (`web-e2e` job in `ci.yml`).
+- **Operations:** 7 operational runbooks in `docs/runbooks/` covering all CloudWatch alarms, ClamAV, failed refunds, secret rotation, RDS PITR, and staging/production go-live.
 ---
 
 ## 1. Purpose and scope

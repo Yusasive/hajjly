@@ -8,6 +8,8 @@ Digital Hajj and Umrah agent: book a seat in a curated cohort, pay the operator 
 | [Hajjly_TRD.md](Hajjly_TRD.md) | Technical requirements |
 | [Hajjly_Architecture.md](Hajjly_Architecture.md) | Architecture strategy and rules |
 | [Hajjly_Milestones.md](Hajjly_Milestones.md) | Delivery milestones and exit criteria |
+| [docs/openapi.json](docs/openapi.json) | Deterministic OpenAPI 3.1.0 API specification (120 routes) |
+| [docs/runbooks/README.md](docs/runbooks/README.md) | Production incident response & go-live runbooks |
 
 ## Layout
 
@@ -51,11 +53,18 @@ Staff and operators (seeded: `admin@hajjly.local`, `agent@hajjly.local`, `operat
 ## Checks (all run in CI)
 
 ```bash
-pnpm check:schema   # no wallet, balance, savings, stored value or top-up in the schema (PRD 7.1)
-pnpm check:arch     # module boundaries, provider SDK isolation, statuses only in *.state-machine.ts
+pnpm check          # runs all 5 guardrails: schema, AC10 UI audit, zero-downtime migrations, OpenAPI drift, architecture/depcruise
 pnpm typecheck
-pnpm test           # api tests run against real Postgres and Redis via Testcontainers (Docker required)
+pnpm test           # api tests (23 suites) run against real Postgres and Redis via Testcontainers (Docker required)
 pnpm build && node scripts/bundle-budget.mjs apps/web   # 170 KB gzipped JS per traveller route
+pnpm --filter @hajjly/web test:e2e                      # Playwright desktop + mobile E2E & WCAG 2.1 AA suite
+```
+
+## Operations & DLQ CLI
+
+```bash
+pnpm --filter @hajjly/api outbox:dlq -- inspect --limit 50 --queue all
+pnpm --filter @hajjly/api outbox:dlq -- replay --id <outboxId> --reason "INC-123 root cause fixed"
 ```
 
 ## Rules that the checks enforce
@@ -69,4 +78,4 @@ pnpm build && node scripts/bundle-budget.mjs apps/web   # 170 KB gzipped JS per 
 
 ## Deploying
 
-See [infra/terraform/README.md](infra/terraform/README.md). Staging deploys automatically after CI passes on `main` once the deploy role variables are set.
+See [infra/terraform/README.md](infra/terraform/README.md) and [docs/runbooks/staging-go-live-checklist.md](docs/runbooks/staging-go-live-checklist.md). Staging deploys automatically after CI passes on `main` once the deploy role variables are set; production deploys on signed `v*` tags via GitHub `production` environment approval.

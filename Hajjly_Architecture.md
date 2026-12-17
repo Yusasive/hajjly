@@ -1,10 +1,12 @@
 # Hajjly: Architecture Strategy
 
-**Version:** 1.0
-**Date:** 4 December 2026
+**Version:** 1.1
+**Date:** 17 December 2026
 **Owner:** Yusuf Abdullahi Temidayo
-**Status:** Draft for engineering review
-**Related:** Hajjly_PRD.md (v1.1), Hajjly_TRD.md (v1.1), Hajjly_Milestones.md (v1.1)
+**Status:** Production-ready (local verification complete)
+**Related:** Hajjly_PRD.md (v1.1), Hajjly_TRD.md (v1.8), Hajjly_Milestones.md (v1.2)
+
+> **v1.1 Architecture Update (17 Dec 2026):** Authentication uses Email+Password (`scrypt`) + local RS256 JWKS Google SSO for travellers and Email+Password+TOTP MFA for staff/operators (with Redis 5-attempt lockout). Cross-process correlation propagates `x-request-id` through `OutboxEvent` into BullMQ worker `RequestContext`. External provider adapters (`PaystackProvider`, `TermiiSmsProvider`) use circuit breakers + timeouts, error reporting uses PII-scrubbed Sentry envelopes, API contracts are checked via `docs/openapi.json` (`pnpm check:openapi`), and CI enforces desktop + mobile WCAG 2.1 AA accessibility via Playwright + `@axe-core/playwright`.
 
 ---
 

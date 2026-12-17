@@ -15,6 +15,7 @@ Production incident response procedures for every CloudWatch alarm defined in [m
 | `RECONCILIATION_OVERDUE` (>48h unresolved) | High | [failed-refunds-and-reconciliation.md](failed-refunds-and-reconciliation.md) |
 | `document_malware` / `document_scan_failed` | High | [malware-and-clamav.md](malware-and-clamav.md) |
 | RDS PITR restore / Secret & KMS rotation | Routine / DR | [secrets-and-pitr.md](secrets-and-pitr.md) |
+| Staging & Production Go-Live Checklist | Launch / SRE | [staging-go-live-checklist.md](staging-go-live-checklist.md) |
 
 ## Access Rules (TRD 14.2)
 - Production runs in a dedicated AWS account accessed via AWS SSO only.
