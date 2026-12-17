@@ -178,7 +178,7 @@ function AuthStep({
               setUnverifiedEmail(undefined);
               form.clearErrors();
             }}
-            className={`min-h-11 rounded-lg text-sm font-medium ${mode === m ? 'bg-white text-ink shadow-sm' : 'text-ink/60'}`}
+            className={`min-h-11 rounded-lg text-sm font-medium ${mode === m ? 'bg-white text-ink shadow-sm' : 'text-ink/80'}`}
           >
             {m === 'signin' ? 'Sign in' : 'Create account'}
           </button>

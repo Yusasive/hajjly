@@ -367,7 +367,7 @@
 
 .lp-kicker {
   display: block;
-  color: #8a6a36;
+  color: #735626;
   text-transform: uppercase;
   font-size: 12px;
   letter-spacing: 0.115em;
@@ -871,7 +871,7 @@
   font-size: 10px;
   letter-spacing: 0.08em;
   font-weight: 700;
-  color: #65826d;
+  color: #496551;
   margin-bottom: 4px;
 }
 
@@ -1039,7 +1039,7 @@
   font-size: 13px;
   font-weight: 700;
   gap: 6px;
-  color: #728076;
+  color: #526056;
 }
 
 .lp-timeline p small {
@@ -1213,7 +1213,7 @@
 
 .lp-footer-note {
   display: block;
-  color: #7b806f;
+  color: #595e4f;
   font-size: 13px;
   margin-top: 13px;
 }
@@ -1249,7 +1249,7 @@
   padding: 20px 0;
   border-top: 1px solid #e1e4da;
   font-size: 12px;
-  color: #707a6b;
+  color: #525c4d;
 }
 
 /* Responsive */

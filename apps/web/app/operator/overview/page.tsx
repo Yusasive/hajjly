@@ -258,7 +258,7 @@ export default function OperatorOverview() {
           </Link>
         </div>
 
-        <div className="op-scroll">
+        <div className="op-scroll" tabIndex={0}>
           <table className="op-table">
             <thead>
               <tr>

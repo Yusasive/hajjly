@@ -70,3 +70,32 @@ jobs:
 
       - name: Dependency audit
         run: pnpm audit --prod --audit-level high
+
+  web-e2e:
+    name: Browser E2E & WCAG 2.1 AA Accessibility (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared & web
+        run: pnpm --filter @hajjly/shared build && pnpm --filter @hajjly/web build
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          NEXT_PUBLIC_API_URL: https://api.staging.hajjly.com/api/v1
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @hajjly/web exec playwright install --with-deps chromium
+
+      - name: Run Playwright E2E & WCAG 2.1 AA suite
+        run: pnpm --filter @hajjly/web test:e2e
