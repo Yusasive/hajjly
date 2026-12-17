@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { formatDate, formatDateTime, money } from '@/lib/format';
 import { useMe } from '@/lib/session';
+import { TravellerDiscoveryOverview } from '@/components/traveller-discovery-overview';
 
 const STAGE_STEPS: Array<{ key: Stage; label: string }> = [
   { key: 'SUBMITTED', label: 'Submitted' },
@@ -107,56 +108,7 @@ export default function TravellerDashboardPage() {
       </div>
 
       {!active ? (
-        <div className="mt-6">
-          <div className="tp-banner">
-            <div className="tp-banner-over">UMRAH GROUP TRAVEL FROM NIGERIA</div>
-            <h2>Ready to begin your journey?</h2>
-            <div className="tp-banner-meta">
-              <span>Browse curated cohorts with upfront pricing and licensed operators.</span>
-            </div>
-            <Link href="/cohorts" className="tp-banner-cta">
-              Explore Umrah cohorts
-            </Link>
-          </div>
-
-          <div className="tp-grid">
-            <div className="tp-panel">
-              <h2>Getting started</h2>
-              <div className="tp-item">
-                <div>
-                  <strong className="block text-[#153a30]">1. Choose a cohort</strong>
-                  <span className="text-[13px] text-[#60716c]">Compare dates, communities, inclusions and refund terms.</span>
-                </div>
-                <Link href="/cohorts" className="tp-link">
-                  Browse
-                </Link>
-              </div>
-              <div className="tp-item">
-                <div>
-                  <strong className="block text-[#153a30]">2. Complete your profile</strong>
-                  <span className="text-[13px] text-[#60716c]">Keep your details and notification preferences up to date.</span>
-                </div>
-                <Link href="/account" className="tp-link">
-                  Profile
-                </Link>
-              </div>
-            </div>
-
-            <div className="tp-panel">
-              <h2>Your Hajjly support</h2>
-              <div className="mt-4 flex items-center gap-3">
-                <div className="tp-avatar">HS</div>
-                <div>
-                  <strong className="block text-[#153a30]">Hajjly Traveller Support</strong>
-                  <span className="text-[13px] text-[#60716c]">Questions before you book?</span>
-                </div>
-              </div>
-              <Link href="/support" className="tp-act mt-5 w-full">
-                Message support
-              </Link>
-            </div>
-          </div>
-        </div>
+        <TravellerDiscoveryOverview user={me.data} />
       ) : (
         <div className="mt-6">
           {/* Hero Makkah Banner */}
