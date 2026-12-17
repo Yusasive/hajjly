@@ -7,332 +7,479 @@ import { useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { communityLabel, formatDate, money, nights } from '@/lib/format';
 
-const DOC_PREP_ITEMS = [
-  {
-    title: 'International passport',
-    detail: 'Valid for at least 6 months past your planned return date.',
-  },
-  {
-    title: 'Passport photograph',
-    detail: 'Clear, recent colour photo on a plain white background.',
-  },
-  {
-    title: 'Vaccination certificates',
-    detail: 'Yellow Fever and Meningitis (ACWY) cards required for Saudi entry.',
-  },
-  {
-    title: 'Next-of-kin details',
-    detail: 'Emergency contact name, relationship, and reachable phone number.',
-  },
-] as const;
+interface OverviewUser {
+  email?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  phone?: string | null;
+  passportName?: string | null;
+  state?: string | null;
+  onboardedAt?: string | null;
+}
 
-export function TravellerDiscoveryOverview({ user }: { user: { onboardedAt?: string | null } }) {
+type SortMode = 'soonest' | 'price' | 'seats';
+
+function daysUntil(iso: string): number {
+  return Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000));
+}
+
+function monthShort(iso: string): string {
+  return new Intl.DateTimeFormat('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' }).format(new Date(iso));
+}
+
+export function TravellerDiscoveryOverview({ user }: { user: OverviewUser }) {
   const [selectedCommunity, setSelectedCommunity] = useState<string>('ALL');
+  const [sortBy, setSortBy] = useState<SortMode>('soonest');
+  const [chartMetric, setChartMetric] = useState<'seats' | 'price'>('seats');
 
   const cohortsQuery = useQuery({
     queryKey: ['cohorts', 'discovery'],
-    queryFn: () => api<Page<CohortSummary>>('/cohorts?hasSeats=true'),
+    queryFn: () => api<Page<CohortSummary>>('/cohorts'),
   });
 
   const allCohorts = useMemo(() => cohortsQuery.data?.items ?? [], [cohortsQuery.data]);
+  const openCohorts = useMemo(() => allCohorts.filter((c) => c.seatsLeft > 0), [allCohorts]);
+
+  // --- Traveller Readiness Analytics ---
+  const readinessItems = useMemo(
+    () => [
+      { label: 'Email verified', done: !!user.email, href: '/account' },
+      { label: 'Full name & phone', done: !!(user.firstName && user.lastName && user.phone), href: '/onboarding' },
+      { label: 'Passport name & state', done: !!(user.passportName && user.state), href: '/onboarding' },
+      { label: 'Privacy notice accepted', done: !!user.onboardedAt, href: '/onboarding' },
+      { label: 'Cohort seat reserved', done: false, href: '/cohorts' },
+    ],
+    [user],
+  );
+  const doneCount = readinessItems.filter((i) => i.done).length;
+  const readinessPct = Math.round((doneCount / readinessItems.length) * 100);
+  const readinessDeg = Math.round((readinessPct / 100) * 360);
+
+  // --- Cohort Market Analytics ---
+  const analytics = useMemo(() => {
+    const totalSeats = allCohorts.reduce((acc, c) => acc + c.capacity, 0);
+    const totalLeft = allCohorts.reduce((acc, c) => acc + c.seatsLeft, 0);
+    const totalBooked = Math.max(0, totalSeats - totalLeft);
+    const fillRatePct = totalSeats > 0 ? Math.round((totalBooked / totalSeats) * 100) : 0;
+
+    const prices = openCohorts.map((c) => BigInt(c.price.total.amountMinor));
+    const minPrice = prices.length ? prices.reduce((a, b) => (a < b ? a : b)) : null;
+    const maxPrice = prices.length ? prices.reduce((a, b) => (a > b ? a : b)) : null;
+    const avgPrice = prices.length ? prices.reduce((a, b) => a + b, 0n) / BigInt(prices.length) : null;
+    const currency = openCohorts[0]?.price.total.currency ?? 'NGN';
+
+    const soonest = [...openCohorts].sort((a, b) => Date.parse(a.departureDate) - Date.parse(b.departureDate))[0] ?? null;
+
+    // Monthly departure counts
+    const monthMap = new Map<string, { label: string; count: number; seatsLeft: number }>();
+    for (const c of [...allCohorts].sort((a, b) => Date.parse(a.departureDate) - Date.parse(b.departureDate))) {
+      const key = c.departureDate.slice(0, 7);
+      const existing = monthMap.get(key);
+      if (existing) {
+        existing.count += 1;
+        existing.seatsLeft += c.seatsLeft;
+      } else {
+        monthMap.set(key, { label: monthShort(c.departureDate), count: 1, seatsLeft: c.seatsLeft });
+      }
+    }
+    const byMonth = Array.from(monthMap.values()).slice(0, 6);
+    const maxMonthCount = Math.max(1, ...byMonth.map((m) => m.count));
+
+    return {
+      totalSeats,
+      totalLeft,
+      totalBooked,
+      fillRatePct,
+      minPrice,
+      maxPrice,
+      avgPrice,
+      currency,
+      soonest,
+      byMonth,
+      maxMonthCount,
+    };
+  }, [allCohorts, openCohorts]);
+
   const communities = useMemo(() => {
     const tags = Array.from(new Set(allCohorts.map((c) => c.communityTag).filter((t): t is NonNullable<typeof t> => !!t)));
     return ['ALL', ...tags];
   }, [allCohorts]);
 
   const filteredCohorts = useMemo(() => {
-    const list = selectedCommunity === 'ALL' ? allCohorts : allCohorts.filter((c) => c.communityTag === selectedCommunity);
-    return list.slice(0, 6);
-  }, [allCohorts, selectedCommunity]);
+    const base = selectedCommunity === 'ALL' ? allCohorts : allCohorts.filter((c) => c.communityTag === selectedCommunity);
+    return [...base].sort((a, b) => {
+      if (sortBy === 'price') return Number(BigInt(a.price.total.amountMinor) - BigInt(b.price.total.amountMinor));
+      if (sortBy === 'seats') return b.seatsLeft - a.seatsLeft;
+      return Date.parse(a.departureDate) - Date.parse(b.departureDate);
+    });
+  }, [allCohorts, selectedCommunity, sortBy]);
 
-  const profileComplete = !!user.onboardedAt;
+  const chartCohorts = useMemo(() => {
+    const list = [...allCohorts].sort((a, b) =>
+      chartMetric === 'price'
+        ? Number(BigInt(a.price.total.amountMinor) - BigInt(b.price.total.amountMinor))
+        : b.seatsLeft - a.seatsLeft,
+    );
+    return list.slice(0, 5);
+  }, [allCohorts, chartMetric]);
 
-  const readinessSteps = [
-    {
-      num: '1',
-      title: 'Complete profile',
-      desc: profileComplete ? 'Details and privacy consent saved.' : 'Add your phone, passport name and consent.',
-      done: profileComplete,
-      active: !profileComplete,
-      href: profileComplete ? '/account' : '/onboarding',
-      cta: profileComplete ? 'View profile' : 'Finish now',
-    },
-    {
-      num: '2',
-      title: 'Choose a cohort',
-      desc: 'Compare departure dates, hotels, inclusions and refund rules.',
-      done: false,
-      active: profileComplete,
-      href: '/cohorts',
-      cta: 'Explore all',
-    },
-    {
-      num: '3',
-      title: 'Reserve & pay',
-      desc: '24-hour seat hold. Paystack settles directly to the operator.',
-      done: false,
-      active: false,
-      href: null,
-      cta: null,
-    },
-    {
-      num: '4',
-      title: 'Documents & visa',
-      desc: 'Encrypted uploads with live 6-stage tracking to departure.',
-      done: false,
-      active: false,
-      href: null,
-      cta: null,
-    },
-  ];
+  const maxChartPrice = useMemo(() => {
+    if (!chartCohorts.length) return 1n;
+    return chartCohorts.reduce((max, c) => {
+      const p = BigInt(c.price.total.amountMinor);
+      return p > max ? p : max;
+    }, 1n);
+  }, [chartCohorts]);
+
+  const nextStep = readinessItems.find((i) => !i.done);
 
   return (
-    <div className="mt-5 flex flex-col gap-6">
-      {/* Action bar / quick status strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e4ebe6] bg-white px-5 py-4 shadow-[0_1px_2px_rgba(17,36,28,0.03)]">
-        <div className="flex flex-wrap items-center gap-2.5 text-sm">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
-              profileComplete
-                ? 'bg-[#eaf6f0] text-[#0d6b47]'
-                : 'bg-[#fff6e5] text-[#8a5200]'
-            }`}
+    <div className="mt-5 flex flex-col gap-5">
+      {/* Row 1: 4 Live KPI Analytics Cards */}
+      <section aria-label="Pilgrimage analytics overview" className="grid gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        {/* KPI 1: Readiness Score */}
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#e4ebe6] bg-white p-4 shadow-[0_1px_2px_rgba(17,36,28,0.03)]">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#52645d]">Readiness score</p>
+            <p className="mt-1 text-2xl font-bold text-[#11241c]">{readinessPct}%</p>
+            <p className="mt-1 text-xs text-[#52645d]">
+              {doneCount} of {readinessItems.length} milestones complete
+            </p>
+          </div>
+          <div
+            className="relative flex size-14 shrink-0 items-center justify-center rounded-full"
+            style={{ background: `conic-gradient(#0d6b47 0 ${readinessDeg}deg, #e7eee9 ${readinessDeg}deg 360deg)` }}
+            aria-hidden="true"
           >
-            <span
-              className={`size-1.5 rounded-full ${profileComplete ? 'bg-[#0d6b47]' : 'bg-[#c97a00]'}`}
-              aria-hidden="true"
-            />
-            {profileComplete ? 'Profile ready' : 'Profile incomplete'}
-          </span>
-          <span className="text-[#52645d]">
-            {allCohorts.length > 0
-              ? `${allCohorts.length} curated ${allCohorts.length === 1 ? 'cohort' : 'cohorts'} open for booking right now`
-              : 'Browse curated Umrah cohorts with transparent pricing'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {!profileComplete && (
-            <Link
-              href="/onboarding"
-              className="inline-flex min-h-10 items-center justify-center rounded-xl border border-[#d6e2db] bg-white px-4 text-xs font-semibold text-[#11241c] transition-colors hover:bg-[#f4f8f5]"
-            >
-              Finish profile
-            </Link>
-          )}
-          <Link
-            href="/cohorts"
-            className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#0d6b47] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#095638]"
-          >
-            Browse all cohorts
-          </Link>
-        </div>
-      </div>
-
-      {/* 4-Step Journey Readiness Strip */}
-      <section aria-label="Journey readiness">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-bold uppercase tracking-wider text-[#52645d]">Your journey checklist</h2>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {readinessSteps.map((step) => (
-            <div
-              key={step.num}
-              className={`flex flex-col justify-between rounded-2xl border p-4 transition-colors ${
-                step.active
-                  ? 'border-[#0d6b47]/40 bg-[#f6fbf8]'
-                  : 'border-[#e4ebe6] bg-white'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`inline-flex size-6 items-center justify-center rounded-full text-xs font-bold ${
-                      step.done
-                        ? 'bg-[#0d6b47] text-white'
-                        : step.active
-                          ? 'bg-[#eaf6f0] text-[#0d6b47] ring-1 ring-[#0d6b47]/30'
-                          : 'bg-[#eff3f0] text-[#52645d]'
-                    }`}
-                  >
-                    {step.done ? '✓' : step.num}
-                  </span>
-                  {step.done && (
-                    <span className="text-[11px] font-semibold text-[#0d6b47]">Done</span>
-                  )}
-                  {step.active && !step.done && (
-                    <span className="text-[11px] font-semibold text-[#0d6b47]">Next step</span>
-                  )}
-                </div>
-                <h3 className="mt-3 text-sm font-semibold text-[#11241c]">{step.title}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-[#52645d]">{step.desc}</p>
-              </div>
-              {step.href && step.cta && (
-                <Link
-                  href={step.href}
-                  className="mt-3 inline-flex items-center text-xs font-semibold text-[#0d6b47] hover:underline"
-                >
-                  {step.cta} →
-                </Link>
-              )}
+            <div className="flex size-10 items-center justify-center rounded-full bg-white text-xs font-bold text-[#0d6b47]">
+              {doneCount}/{readinessItems.length}
             </div>
-          ))}
+          </div>
+        </div>
+
+        {/* KPI 2: Open Cohorts & Fill Rate */}
+        <div className="flex flex-col justify-between rounded-2xl border border-[#e4ebe6] bg-white p-4 shadow-[0_1px_2px_rgba(17,36,28,0.03)]">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#52645d]">Open seats</p>
+              <p className="mt-1 text-2xl font-bold text-[#11241c]">{analytics.totalLeft}</p>
+            </div>
+            <span className="rounded-full bg-[#eaf6f0] px-2.5 py-0.5 text-[11px] font-semibold text-[#0d6b47]">
+              {openCohorts.length} {openCohorts.length === 1 ? 'cohort' : 'cohorts'}
+            </span>
+          </div>
+          <div className="mt-3">
+            <div className="flex items-center justify-between text-[11px] text-[#52645d]">
+              <span>Overall demand</span>
+              <span className="font-semibold text-[#11241c]">{analytics.fillRatePct}% filled</span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#e9efe9]">
+              <div
+                className="h-full rounded-full bg-[#0d6b47] transition-all"
+                style={{ width: `${Math.max(4, analytics.fillRatePct)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* KPI 3: Price Range */}
+        <div className="flex flex-col justify-between rounded-2xl border border-[#e4ebe6] bg-white p-4 shadow-[0_1px_2px_rgba(17,36,28,0.03)]">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#52645d]">Lowest upfront total</p>
+            <p className="mt-1 text-2xl font-bold text-[#11241c]">
+              {analytics.minPrice ? money({ amountMinor: analytics.minPrice.toString(), currency: analytics.currency }) : '—'}
+            </p>
+          </div>
+          <p className="mt-2 text-xs text-[#52645d]">
+            {analytics.avgPrice ? `Avg ${money({ amountMinor: analytics.avgPrice.toString(), currency: analytics.currency })} across open cohorts` : 'Includes package + Hajjly fee'}
+          </p>
+        </div>
+
+        {/* KPI 4: Next Departure Countdown */}
+        <div className="flex flex-col justify-between rounded-2xl border border-[#e4ebe6] bg-white p-4 shadow-[0_1px_2px_rgba(17,36,28,0.03)]">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[#52645d]">Next departure</p>
+            <p className="mt-1 text-2xl font-bold text-[#11241c]">
+              {analytics.soonest ? `${daysUntil(analytics.soonest.departureDate)} days` : '—'}
+            </p>
+          </div>
+          <p className="mt-2 truncate text-xs text-[#52645d]">
+            {analytics.soonest
+              ? `${formatDate(analytics.soonest.departureDate)} · ${analytics.soonest.title}`
+              : 'New dates announced soon'}
+          </p>
         </div>
       </section>
 
-      {/* Live Upcoming Cohorts Discovery Grid */}
-      <section aria-label="Upcoming cohorts">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-serif text-xl font-semibold text-[#11241c]">Upcoming Umrah cohorts</h2>
-            <p className="text-xs text-[#52645d]">Every price shown is the full total: operator package plus Hajjly service fee.</p>
+      {/* Row 2: Visual Analytics Charts */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        {/* Left Chart (7 cols): Cohort Capacity & Price Comparison */}
+        <section className="rounded-2xl border border-[#e4ebe6] bg-white p-5 shadow-[0_1px_2px_rgba(17,36,28,0.03)] lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold text-[#11241c]">Cohort comparison</h2>
+              <p className="text-xs text-[#52645d]">
+                {chartMetric === 'seats'
+                  ? 'Seat occupancy and remaining capacity across upcoming cohorts'
+                  : 'Upfront total price comparison (package + service fee)'}
+              </p>
+            </div>
+            <div className="inline-flex rounded-xl border border-[#e4ebe6] bg-[#f7faf8] p-0.5" role="group" aria-label="Chart metric">
+              <button
+                type="button"
+                onClick={() => setChartMetric('seats')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  chartMetric === 'seats' ? 'bg-white text-[#0d6b47] shadow-xs' : 'text-[#52645d] hover:text-[#11241c]'
+                }`}
+              >
+                Seats
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartMetric('price')}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  chartMetric === 'price' ? 'bg-white text-[#0d6b47] shadow-xs' : 'text-[#52645d] hover:text-[#11241c]'
+                }`}
+              >
+                Price
+              </button>
+            </div>
           </div>
-          {communities.length > 2 && (
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by community">
-              {communities.map((tag) => {
-                const isSelected = selectedCommunity === tag;
+
+          {cohortsQuery.isLoading ? (
+            <div className="mt-5 space-y-3">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-9 animate-pulse rounded-lg bg-[#f2f6f3]" />
+              ))}
+            </div>
+          ) : chartCohorts.length === 0 ? (
+            <div className="mt-6 rounded-xl border border-dashed border-[#dce5df] p-6 text-center text-xs text-[#52645d]">
+              No published cohorts to compare yet.
+            </div>
+          ) : (
+            <div className="mt-5 space-y-3.5">
+              {chartCohorts.map((c) => {
+                const booked = Math.max(0, c.capacity - c.seatsLeft);
+                const fillPct = c.capacity > 0 ? Math.round((booked / c.capacity) * 100) : 0;
+                const pricePct = Number((BigInt(c.price.total.amountMinor) * 100n) / maxChartPrice);
+                const barWidth = chartMetric === 'seats' ? Math.max(6, fillPct) : Math.max(12, pricePct);
                 return (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => setSelectedCommunity(tag)}
-                    aria-pressed={isSelected}
-                    className={`min-h-8 rounded-full px-3 text-xs font-semibold transition-colors ${
-                      isSelected
-                        ? 'bg-[#0d6b47] text-white'
-                        : 'border border-[#dce5df] bg-white text-[#2f443a] hover:bg-[#f4f8f5]'
-                    }`}
+                  <Link
+                    key={c.id}
+                    href={`/cohorts/${c.slug}`}
+                    className="group block rounded-xl p-2 -mx-2 transition-colors hover:bg-[#f7faf8]"
                   >
-                    {tag === 'ALL' ? 'All communities' : communityLabel(tag as CohortSummary['communityTag'])}
-                  </button>
+                    <div className="flex items-baseline justify-between gap-3 text-xs">
+                      <span className="truncate font-semibold text-[#11241c] group-hover:text-[#0d6b47]">
+                        {c.title}
+                        <span className="ml-2 font-normal text-[#52645d]">{formatDate(c.departureDate)}</span>
+                      </span>
+                      <span className="shrink-0 font-semibold text-[#11241c]">
+                        {chartMetric === 'seats' ? `${c.seatsLeft} / ${c.capacity} left` : money(c.price.total)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-[#edf2ee]">
+                      <div
+                        className={`h-full rounded-full transition-all ${
+                          chartMetric === 'seats' && c.seatsLeft <= 3 ? 'bg-[#c97a00]' : 'bg-[#0d6b47]'
+                        }`}
+                        style={{ width: `${barWidth}%` }}
+                      />
+                    </div>
+                  </Link>
                 );
               })}
             </div>
           )}
+
+          {/* Monthly departure distribution bar strip */}
+          {analytics.byMonth.length > 0 && (
+            <div className="mt-6 border-t border-[#eef2ef] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#52645d]">Departures by month</span>
+                <span className="text-[11px] text-[#52645d]">{allCohorts.length} scheduled</span>
+              </div>
+              <div className="mt-3 grid grid-cols-6 items-end gap-2">
+                {analytics.byMonth.map((m) => {
+                  const hPct = Math.max(18, Math.round((m.count / analytics.maxMonthCount) * 100));
+                  return (
+                    <div key={m.label} className="flex flex-col items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-[#11241c]">{m.count}</span>
+                      <div className="flex h-14 w-full items-end rounded-lg bg-[#f3f6f4] p-1">
+                        <div className="w-full rounded-md bg-[#0d6b47]/85" style={{ height: `${hPct}%` }} />
+                      </div>
+                      <span className="text-[10px] font-medium text-[#52645d]">{m.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Right Card (5 cols): Readiness Breakdown & Next Action */}
+        <section className="flex flex-col justify-between rounded-2xl border border-[#e4ebe6] bg-white p-5 shadow-[0_1px_2px_rgba(17,36,28,0.03)] lg:col-span-5">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-[#11241c]">Pilgrimage readiness</h2>
+                <p className="text-xs text-[#52645d]">Complete these steps to book in under 2 minutes</p>
+              </div>
+              <span className="rounded-full bg-[#eaf6f0] px-2.5 py-1 text-xs font-bold text-[#0d6b47]">{readinessPct}%</span>
+            </div>
+
+            <ul className="mt-4 divide-y divide-[#eff3f0]">
+              {readinessItems.map((item) => (
+                <li key={item.label} className="flex items-center justify-between gap-3 py-2.5">
+                  <span className="flex items-center gap-2.5 text-xs font-medium text-[#11241c]">
+                    <span
+                      className={`inline-flex size-5 items-center justify-center rounded-full text-[11px] font-bold ${
+                        item.done ? 'bg-[#0d6b47] text-white' : 'border border-[#cdd9d1] bg-[#f7faf8] text-[#52645d]'
+                      }`}
+                    >
+                      {item.done ? '✓' : '·'}
+                    </span>
+                    <span className={item.done ? 'text-[#52645d] line-through' : 'text-[#11241c]'}>{item.label}</span>
+                  </span>
+                  {item.done ? (
+                    <span className="text-[11px] font-semibold text-[#0d6b47]">Done</span>
+                  ) : (
+                    <Link href={item.href} className="text-xs font-semibold text-[#0d6b47] hover:underline">
+                      Start →
+                    </Link>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="mt-5 flex flex-col gap-2 border-t border-[#eef2ef] pt-4">
+            {nextStep && (
+              <Link
+                href={nextStep.href}
+                className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#0d6b47] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#095638]"
+              >
+                Next: {nextStep.label} →
+              </Link>
+            )}
+            <Link
+              href="/support"
+              className="inline-flex min-h-10 items-center justify-center rounded-xl border border-[#dce5df] bg-white px-4 text-xs font-semibold text-[#11241c] transition-colors hover:bg-[#f4f8f5]"
+            >
+              Ask Hajjly Support
+            </Link>
+          </div>
+        </section>
+      </div>
+
+      {/* Row 3: Filterable & Sortable Cohort Explorer Table */}
+      <section aria-label="Explore cohorts" className="rounded-2xl border border-[#e4ebe6] bg-white p-5 shadow-[0_1px_2px_rgba(17,36,28,0.03)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-[#11241c]">Upcoming curated cohorts</h2>
+            <p className="text-xs text-[#52645d]">Licensed NAHCON operators · Direct Paystack split settlement</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {communities.length > 2 && (
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter by community">
+                {communities.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => setSelectedCommunity(tag)}
+                    aria-pressed={selectedCommunity === tag}
+                    className={`min-h-8 rounded-full px-3 text-xs font-semibold transition-colors ${
+                      selectedCommunity === tag
+                        ? 'bg-[#0d6b47] text-white'
+                        : 'border border-[#dce5df] bg-white text-[#2f443a] hover:bg-[#f4f8f5]'
+                    }`}
+                  >
+                    {tag === 'ALL' ? 'All' : communityLabel(tag as CohortSummary['communityTag'])}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <label className="inline-flex items-center gap-1.5 text-xs text-[#52645d]">
+              <span className="sr-only">Sort cohorts</span>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortMode)}
+                className="min-h-8 rounded-lg border border-[#dce5df] bg-white px-2.5 text-xs font-semibold text-[#11241c]"
+              >
+                <option value="soonest">Soonest departure</option>
+                <option value="price">Lowest price</option>
+                <option value="seats">Most seats left</option>
+              </select>
+            </label>
+          </div>
         </div>
 
-        {cohortsQuery.isLoading ? (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2].map((i) => (
-              <div key={i} className="h-52 animate-pulse rounded-2xl border border-[#e4ebe6] bg-white p-5" />
-            ))}
-          </div>
-        ) : filteredCohorts.length === 0 ? (
-          <div className="rounded-2xl border border-[#e4ebe6] bg-white p-6 text-center">
-            <p className="text-sm font-medium text-[#11241c]">No open cohorts match that filter yet.</p>
-            <p className="mt-1 text-xs text-[#52645d]">Explore all departures or message support to be notified when the next cohort opens.</p>
-            <div className="mt-4 flex justify-center gap-2">
-              {selectedCommunity !== 'ALL' && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedCommunity('ALL')}
-                  className="inline-flex min-h-10 items-center rounded-xl border border-[#dce5df] bg-white px-4 text-xs font-semibold text-[#11241c] hover:bg-[#f4f8f5]"
-                >
-                  Show all
-                </button>
-              )}
-              <Link
-                href="/cohorts"
-                className="inline-flex min-h-10 items-center rounded-xl bg-[#0d6b47] px-4 text-xs font-semibold text-white hover:bg-[#095638]"
-              >
-                Explore cohorts
-              </Link>
-            </div>
+        {filteredCohorts.length === 0 ? (
+          <div className="mt-4 rounded-xl border border-dashed border-[#dce5df] p-6 text-center text-xs text-[#52645d]">
+            No cohorts match this filter.{' '}
+            <button type="button" onClick={() => setSelectedCommunity('ALL')} className="font-semibold text-[#0d6b47] underline">
+              Reset filter
+            </button>
           </div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {filteredCohorts.map((c) => {
-              const full = c.seatsLeft === 0;
-              return (
-                <article
-                  key={c.id}
-                  className="flex flex-col justify-between rounded-2xl border border-[#e4ebe6] bg-white p-5 shadow-[0_1px_2px_rgba(17,36,28,0.03)] transition-all hover:border-[#0d6b47]/40 hover:shadow-md"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-full bg-[#f2f5f2] px-2.5 py-1 text-[11px] font-semibold text-[#2f443a]">
-                        {communityLabel(c.communityTag)}
-                      </span>
-                      <span
-                        className={`text-xs font-semibold ${
-                          full ? 'text-[#a32620]' : 'text-[#0d6b47]'
-                        }`}
-                      >
-                        {full ? 'Full' : `${c.seatsLeft} of ${c.capacity} seats left`}
-                      </span>
-                    </div>
-
-                    <h3 className="mt-3 font-serif text-lg font-semibold leading-snug text-[#11241c]">
-                      {c.title}
-                    </h3>
-                    <p className="mt-1.5 text-xs text-[#52645d]">
-                      {formatDate(c.departureDate)} – {formatDate(c.returnDate)} · {nights(c.departureDate, c.returnDate)} nights
-                    </p>
-                    <p className="mt-1 text-xs text-[#52645d]">
-                      Operated by <span className="font-medium text-[#2f443a]">{c.operatorName}</span>
-                    </p>
-                  </div>
-
-                  <div className="mt-5 flex items-end justify-between gap-3 border-t border-[#eef2ef] pt-4">
-                    <div>
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#52645d]">Total price</p>
-                      <p className="text-lg font-bold text-[#11241c]">{money(c.price.total)}</p>
-                    </div>
-                    <Link
-                      href={`/cohorts/${c.slug}`}
-                      className="inline-flex min-h-9 items-center justify-center rounded-xl bg-[#0d6b47] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#095638]"
-                    >
-                      {c.access === 'APPLICATION' ? 'Apply' : 'View & reserve'} →
-                    </Link>
-                  </div>
-                </article>
-              );
-            })}
+          <div className="mt-4 overflow-x-auto" tabIndex={0}>
+            <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#e9efe9] text-[11px] font-bold uppercase tracking-wider text-[#52645d]">
+                  <th className="py-2.5 pr-4">Cohort</th>
+                  <th className="py-2.5 pr-4">Dates</th>
+                  <th className="py-2.5 pr-4">Seats</th>
+                  <th className="py-2.5 pr-4">Total price</th>
+                  <th className="py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#f0f4f1]">
+                {filteredCohorts.map((c) => {
+                  const full = c.seatsLeft === 0;
+                  return (
+                    <tr key={c.id} className="transition-colors hover:bg-[#f8fbf9]">
+                      <td className="py-3 pr-4">
+                        <div className="font-semibold text-[#11241c]">{c.title}</div>
+                        <div className="mt-0.5 text-[11px] text-[#52645d]">
+                          {communityLabel(c.communityTag)} · {c.operatorName}
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 text-[#2f443a]">
+                        <div>{formatDate(c.departureDate)}</div>
+                        <div className="text-[11px] text-[#52645d]">{nights(c.departureDate, c.returnDate)} nights</div>
+                      </td>
+                      <td className="py-3 pr-4">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            full
+                              ? 'bg-[#fff2f2] text-[#a32620]'
+                              : c.seatsLeft <= 4
+                                ? 'bg-[#fff6e5] text-[#8a5200]'
+                                : 'bg-[#eaf6f0] text-[#0d6b47]'
+                          }`}
+                        >
+                          {full ? 'Full' : `${c.seatsLeft} / ${c.capacity} left`}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-4 font-bold text-[#11241c]">{money(c.price.total)}</td>
+                      <td className="py-3 text-right">
+                        <Link
+                          href={`/cohorts/${c.slug}`}
+                          className="inline-flex min-h-8 items-center rounded-lg bg-[#0d6b47] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#095638]"
+                        >
+                          {c.access === 'APPLICATION' ? 'Apply' : 'Reserve'} →
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </section>
-
-      {/* Bottom Two-Column Practical Strip: Document Prep + Trust & Support */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="rounded-2xl border border-[#e4ebe6] bg-white p-5 lg:col-span-2">
-          <h2 className="text-base font-semibold text-[#11241c]">Documents to have ready</h2>
-          <p className="mt-0.5 text-xs text-[#52645d]">
-            You only upload these after your seat is confirmed. Files are stored encrypted and deleted 90 days after your return.
-          </p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {DOC_PREP_ITEMS.map((item) => (
-              <div key={item.title} className="rounded-xl border border-[#edf2ee] bg-[#fafbf9] p-3.5">
-                <p className="text-xs font-semibold text-[#11241c]">{item.title}</p>
-                <p className="mt-1 text-xs leading-relaxed text-[#52645d]">{item.detail}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-col justify-between rounded-2xl border border-[#e4ebe6] bg-white p-5">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#0d6b47]">Licensed &amp; transparent</p>
-            <h2 className="mt-1 text-base font-semibold text-[#11241c]">Need help choosing a cohort?</h2>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#52645d]">
-              Every operator on Hajjly is NAHCON-licensed, and package payments settle directly to the operator through Paystack.
-            </p>
-          </div>
-          <div className="mt-5 flex flex-col gap-2">
-            <Link
-              href="/support"
-              className="inline-flex min-h-10 items-center justify-center rounded-xl bg-[#0d6b47] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#095638]"
-            >
-              Message Hajjly Support
-            </Link>
-            <Link
-              href="/faq"
-              className="inline-flex min-h-10 items-center justify-center rounded-xl border border-[#dce5df] bg-white px-4 text-xs font-semibold text-[#11241c] transition-colors hover:bg-[#f4f8f5]"
-            >
-              Read frequently asked questions
-            </Link>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }
