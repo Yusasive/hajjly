@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normaliseNigerianPhone } from './phone';
 import { formatMoney } from './money';
-import { otpRequestSchema } from './schemas/auth';
+import { registerSchema, loginSchema } from './schemas/auth';
 
 test('normalises common Nigerian phone formats', () => {
   for (const input of ['08031234567', '8031234567', '2348031234567', '+234 803 123 4567', '0803-123-4567']) {
@@ -21,10 +21,11 @@ test('formats kobo as naira', () => {
   assert.equal(formatMoney({ amountMinor: '5', currency: 'NGN' }), '₦0.05');
 });
 
-test('otp request normalises the identifier', () => {
-  assert.deepEqual(otpRequestSchema.parse({ channel: 'EMAIL', identifier: ' Aisha@Example.com ' }), {
-    channel: 'EMAIL',
-    identifier: 'aisha@example.com',
-  });
-  assert.equal(otpRequestSchema.safeParse({ channel: 'PHONE', identifier: '12345' }).success, false);
+test('register and login schemas normalise email and validate password', () => {
+  const reg = registerSchema.parse({ email: ' Aisha@Example.com ', password: 'Password1' });
+  assert.equal(reg.email, 'aisha@example.com');
+  assert.equal(registerSchema.safeParse({ email: 'aisha@example.com', password: 'short' }).success, false);
+  assert.equal(registerSchema.safeParse({ email: 'aisha@example.com', password: 'allletters' }).success, false);
+  const login = loginSchema.parse({ email: ' Aisha@Example.com ', password: 'Password1' });
+  assert.equal(login.email, 'aisha@example.com');
 });

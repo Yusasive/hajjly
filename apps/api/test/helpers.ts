@@ -5,11 +5,14 @@ import request, { Response } from 'supertest';
 import { AppModule } from '../src/app.module';
 import { configureHttp } from '../src/bootstrap';
 import { EMAIL_PROVIDER, EmailMessage } from '../src/integrations/email/email.provider';
+import { GOOGLE_AUTH_PROVIDER, type GoogleAuthProvider, type GoogleIdentity } from '../src/integrations/google/google-auth.provider';
 import { SMS_PROVIDER, SmsMessage } from '../src/integrations/sms/sms.provider';
 import { FILE_STORAGE } from '../src/integrations/storage/file-storage';
+import { ApiError } from '../src/platform/http/api-error';
 import { REDIS } from '../src/platform/redis/redis.module';
 import { FieldCipher } from '../src/platform/crypto/field-cipher';
 import { PrismaService } from '../src/platform/prisma/prisma.service';
+import { hashPassword } from '../src/modules/identity';
 import { base32Decode, generateTotpSecret, hotp, totpStep } from '../src/modules/identity/auth/totp';
 
 /** Captures outgoing messages instead of sending them. */
@@ -22,6 +25,22 @@ export class FakeOutbox {
     const match = all.at(-1)?.match(/code is (\d{6})/);
     if (!match?.[1]) throw new Error(`No code sent to ${identifier}`);
     return match[1];
+  }
+}
+
+/** In-memory Google ID token verifier for tests. */
+export class FakeGoogleAuth implements GoogleAuthProvider {
+  readonly tokens = new Map<string, GoogleIdentity>();
+
+  register(idToken: string, identity: GoogleIdentity): string {
+    this.tokens.set(idToken, identity);
+    return idToken;
+  }
+
+  async verifyIdToken(idToken: string): Promise<GoogleIdentity> {
+    const id = this.tokens.get(idToken);
+    if (!id) throw new ApiError('INVALID_CREDENTIALS', 'Google sign-in token is invalid or expired.', 401);
+    return id;
   }
 }
 
@@ -83,9 +102,10 @@ export class MemoryStorage {
   }
 }
 
-export async function createTestApp(): Promise<{ app: INestApplication; messages: FakeOutbox; redis: Redis; storage: MemoryStorage }> {
+export async function createTestApp(): Promise<{ app: INestApplication; messages: FakeOutbox; redis: Redis; storage: MemoryStorage; google: FakeGoogleAuth }> {
   const messages = new FakeOutbox();
   const storage = new MemoryStorage();
+  const google = new FakeGoogleAuth();
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(SMS_PROVIDER)
     .useValue({ send: async (m: SmsMessage) => (messages.sms.push(m), {}) })
@@ -93,11 +113,13 @@ export async function createTestApp(): Promise<{ app: INestApplication; messages
     .useValue({ send: async (m: EmailMessage) => (messages.email.push(m), {}) })
     .overrideProvider(FILE_STORAGE)
     .useValue(storage)
+    .overrideProvider(GOOGLE_AUTH_PROVIDER)
+    .useValue(google)
     .compile();
   const app = moduleRef.createNestApplication({ logger: false, rawBody: true });
   configureHttp(app);
   await app.init();
-  return { app, messages, redis: app.get(REDIS), storage };
+  return { app, messages, redis: app.get(REDIS), storage, google };
 }
 
 /** A unique valid Nigerian mobile number per call, so tests never collide. */
@@ -153,10 +175,10 @@ export class Client {
     return this.track(await this.agent.patch(`/api/v1${path}`).set('x-forwarded-for', this.ip).set('x-csrf-token', this.csrf).send(body ?? {}));
   }
 
-  /** Requests and verifies an OTP. Returns the verify response. */
-  async signIn(messages: FakeOutbox, phone = uniquePhone()): Promise<Response> {
-    await this.post('/auth/otp/request', { channel: 'PHONE', identifier: phone });
-    return this.post('/auth/otp/verify', { channel: 'PHONE', identifier: phone, code: messages.lastCodeFor(phone) });
+  /** Registers and verifies a traveller with email + password. Returns the verify-email session response. */
+  async signIn(messages: FakeOutbox, email = uniqueEmail('traveller'), password = 'TravellerPass1!'): Promise<Response> {
+    await this.post('/auth/register', { email, password });
+    return this.post('/auth/verify-email', { email, code: messages.lastCodeFor(email) });
   }
 }
 
@@ -178,20 +200,21 @@ export const uniqueEmail = (prefix: string) => `${prefix}.${Date.now()}.${++emai
  */
 export async function signInStaff(
   app: INestApplication,
-  messages: FakeOutbox,
-  opts: { role: 'ADMIN' | 'AGENT' | 'OPERATOR'; operatorId?: string; email?: string },
-): Promise<{ client: Client; userId: string; secret: string }> {
+  _messages: FakeOutbox,
+  opts: { role: 'ADMIN' | 'AGENT' | 'OPERATOR'; operatorId?: string; email?: string; password?: string },
+): Promise<{ client: Client; userId: string; secret: string; password: string }> {
   const prisma = app.get(PrismaService);
   const secret = generateTotpSecret();
   const email = opts.email ?? uniqueEmail(opts.role.toLowerCase());
+  const password = opts.password ?? 'StaffPass123!';
+  const passwordHash = await hashPassword(password);
   const user = await prisma.user.create({
-    data: { email, role: opts.role, operatorId: opts.operatorId ?? null, firstName: 'Test', lastName: opts.role, emailVerified: true, onboardedAt: new Date(), mfaSecret: app.get(FieldCipher).encrypt(secret) },
+    data: { email, passwordHash, role: opts.role, operatorId: opts.operatorId ?? null, firstName: 'Test', lastName: opts.role, emailVerified: true, onboardedAt: new Date(), mfaSecret: app.get(FieldCipher).encrypt(secret) },
   });
   const client = await new Client(app).init();
-  await client.post('/auth/otp/request', { channel: 'EMAIL', identifier: email });
-  const challenge = await client.post('/auth/otp/verify', { channel: 'EMAIL', identifier: email, code: messages.lastCodeFor(email) });
+  const challenge = await client.post('/auth/login', { email, password });
   if (challenge.body.kind !== 'MFA_REQUIRED') throw new Error(`Expected MFA challenge, got ${JSON.stringify(challenge.body)}`);
   const session = await client.post('/auth/mfa/verify', { mfaToken: challenge.body.mfaToken, code: totpNow(secret) });
   if (session.status !== 200) throw new Error(`MFA failed: ${JSON.stringify(session.body)}`);
-  return { client, userId: user.id, secret };
+  return { client, userId: user.id, secret, password };
 }

@@ -99,6 +99,15 @@ export class SessionService {
     await this.redis.set(`session:revoked:${familyId}`, '1', 'EX', SESSION_POLICY.accessTtlSeconds);
   }
 
+  async revokeAllForUser(userId: string, action: string): Promise<void> {
+    const families = await this.prisma.refreshToken.findMany({
+      where: { userId, revokedAt: null },
+      distinct: ['familyId'],
+      select: { familyId: true },
+    });
+    for (const f of families) await this.revokeFamily(f.familyId, userId, action);
+  }
+
   async isFamilyRevoked(familyId: string): Promise<boolean> {
     return (await this.redis.exists(`session:revoked:${familyId}`)) === 1;
   }

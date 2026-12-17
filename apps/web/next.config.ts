@@ -5,13 +5,13 @@ const isDev = process.env.NODE_ENV === 'development';
 
 const csp = [
   "default-src 'self'",
-  // Next.js needs inline scripts for hydration; Paystack checkout script allowed per TRD 13.
-  `script-src 'self' 'unsafe-inline' https://js.paystack.co${isDev ? " 'unsafe-eval'" : ''}`,
-  "style-src 'self' 'unsafe-inline'",
+  // Next.js needs inline scripts for hydration; Paystack checkout and Google Identity Services allowed.
+  `script-src 'self' 'unsafe-inline' https://js.paystack.co https://accounts.google.com${isDev ? " 'unsafe-eval'" : ''}`,
+  "style-src 'self' 'unsafe-inline' https://accounts.google.com",
   "img-src 'self' data: blob: https://*.cloudfront.net https://*.amazonaws.com",
   "font-src 'self'",
-  `connect-src 'self' ${apiOrigin} https://*.amazonaws.com https://api.paystack.co${isDev ? ' http://localhost:4566' : ''}`,
-  "frame-src 'self' https://checkout.paystack.com",
+  `connect-src 'self' ${apiOrigin} https://*.amazonaws.com https://api.paystack.co https://accounts.google.com${isDev ? ' http://localhost:4566' : ''}`,
+  "frame-src 'self' https://checkout.paystack.com https://accounts.google.com",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self' https://checkout.paystack.com",

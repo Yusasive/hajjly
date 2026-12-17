@@ -1,56 +1,69 @@
 import { z } from 'zod';
-import { normaliseNigerianPhone } from '../phone';
 
-export const otpChannelSchema = z.enum(['PHONE', 'EMAIL']);
-export type OtpChannel = z.infer<typeof otpChannelSchema>;
+const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.email('Enter a valid email address.'));
 
-/** Validates and normalises the identifier for its channel. */
-const identifierFor = (channel: OtpChannel, value: string): string | null => {
-  if (channel === 'PHONE') return normaliseNigerianPhone(value);
-  const email = value.trim().toLowerCase();
-  return z.email().safeParse(email).success ? email : null;
-};
+export const passwordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters.')
+  .max(128, 'Password must be 128 characters or fewer.')
+  .refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), 'Password must include at least one letter and one number.');
 
-export const otpRequestSchema = z
-  .object({
-    channel: otpChannelSchema,
-    identifier: z.string().trim().min(3).max(254),
-  })
-  .transform((v, ctx) => {
-    const identifier = identifierFor(v.channel, v.identifier);
-    if (!identifier) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['identifier'],
-        message: v.channel === 'PHONE' ? 'Enter a valid Nigerian mobile number.' : 'Enter a valid email address.',
-      });
-      return z.NEVER;
-    }
-    return { channel: v.channel, identifier };
-  });
-export type OtpRequest = z.input<typeof otpRequestSchema>;
+const codeSchema = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code.');
 
-export const otpVerifySchema = z
-  .object({
-    channel: otpChannelSchema,
-    identifier: z.string().trim().min(3).max(254),
-    code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code.'),
-  })
-  .transform((v, ctx) => {
-    const identifier = identifierFor(v.channel, v.identifier);
-    if (!identifier) {
-      ctx.addIssue({ code: 'custom', path: ['identifier'], message: 'Invalid identifier.' });
-      return z.NEVER;
-    }
-    return { channel: v.channel, identifier, code: v.code };
-  });
-export type OtpVerify = z.input<typeof otpVerifySchema>;
+export const registerSchema = z.object({
+  email: emailSchema,
+  password: passwordSchema,
+  firstName: z.string().trim().min(1).max(80).optional(),
+  lastName: z.string().trim().min(1).max(80).optional(),
+});
+export type RegisterInput = z.input<typeof registerSchema>;
 
-export interface OtpRequestResult {
+export const loginSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1, 'Enter your password.').max(128),
+});
+export type LoginInput = z.input<typeof loginSchema>;
+
+export const verifyEmailSchema = z.object({
+  email: emailSchema,
+  code: codeSchema,
+});
+export type VerifyEmailInput = z.input<typeof verifyEmailSchema>;
+
+export const resendVerificationSchema = z.object({
+  email: emailSchema,
+});
+
+export const forgotPasswordSchema = z.object({
+  email: emailSchema,
+});
+
+export const resetPasswordSchema = z.object({
+  email: emailSchema,
+  code: codeSchema,
+  newPassword: passwordSchema,
+});
+export type ResetPasswordInput = z.input<typeof resetPasswordSchema>;
+
+export const googleAuthSchema = z.object({
+  idToken: z.string().min(20, 'Invalid Google token.').max(4096),
+});
+export type GoogleAuthInput = z.input<typeof googleAuthSchema>;
+
+export interface CodeRequestResult {
   /** Seconds until another code can be requested. */
   resendAfterSeconds: number;
   /** Seconds until the code expires. */
   expiresInSeconds: number;
+}
+
+export interface RegisterResult extends CodeRequestResult {
+  email: string;
+  verificationRequired: true;
 }
 
 export interface SessionResult {
@@ -60,10 +73,10 @@ export interface SessionResult {
   needsOnboarding: boolean;
 }
 
-/** Staff and operators get this instead of a session after the email code (TRD 9.1). */
+/** Staff and operators get this instead of a session after password verification. */
 export interface MfaChallenge {
   kind: 'MFA_REQUIRED';
-  /** Short-lived token proving the email code was verified. Send it with the TOTP code. */
+  /** Short-lived token proving the password was verified. Send it with the TOTP code. */
   mfaToken: string;
   /** True on first sign-in: call /auth/mfa/enrol to get a secret for the authenticator app. */
   enrolmentRequired: boolean;

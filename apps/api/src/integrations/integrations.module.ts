@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { APP_CONFIG, AppConfig } from '../platform/config/config';
 import { EMAIL_PROVIDER } from './email/email.provider';
 import { SmtpEmailProvider } from './email/smtp-email.provider';
+import { GOOGLE_AUTH_PROVIDER, HttpGoogleAuthProvider, UnconfiguredGoogleAuthProvider } from './google/google-auth.provider';
 import { LogSmsProvider } from './sms/log-sms.provider';
 import { SMS_PROVIDER } from './sms/sms.provider';
 import { TermiiSmsProvider } from './sms/termii-sms.provider';
@@ -54,7 +55,13 @@ import { S3FileStorage } from './storage/s3-file-storage';
         return config.WHATSAPP_PROVIDER === 'log' ? new LogWhatsAppProvider() : new OffWhatsAppProvider();
       },
     },
+    {
+      provide: GOOGLE_AUTH_PROVIDER,
+      inject: [APP_CONFIG],
+      useFactory: (config: AppConfig) =>
+        config.GOOGLE_CLIENT_ID ? new HttpGoogleAuthProvider(config.GOOGLE_CLIENT_ID) : new UnconfiguredGoogleAuthProvider(),
+    },
   ],
-  exports: [EMAIL_PROVIDER, SMS_PROVIDER, PAYMENT_PROVIDER, FILE_STORAGE, MALWARE_SCANNER, WHATSAPP_PROVIDER],
+  exports: [EMAIL_PROVIDER, SMS_PROVIDER, PAYMENT_PROVIDER, FILE_STORAGE, MALWARE_SCANNER, WHATSAPP_PROVIDER, GOOGLE_AUTH_PROVIDER],
 })
 export class IntegrationsModule {}

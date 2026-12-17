@@ -6,6 +6,7 @@
  */
 import { PrismaClient } from '@prisma/client';
 import { DEFAULT_REFUND_SCHEDULE, STANDARD_UMRAH_CHECKLIST } from '@hajjly/shared';
+import { hashPassword } from '../modules/identity';
 
 const env = process.env.NODE_ENV ?? 'development';
 if (env === 'staging' || env === 'production') {
@@ -28,9 +29,10 @@ async function main(): Promise<void> {
       data: { name: 'SAMPLE Travels Ltd', licenceNumber: 'SAMPLE-LIC-0001', licenceExpiresAt: days(720), contactEmail: 'ops@sample-travels.example', contactPhone: '+2348000000000', paystackSubaccount: 'ACCT_sample', status: 'ACTIVE' },
     });
 
-    await prisma.user.upsert({ where: { email: 'admin@hajjly.local' }, update: {}, create: { email: 'admin@hajjly.local', role: 'ADMIN', firstName: 'Sample', lastName: 'Admin', onboardedAt: new Date() } });
-    await prisma.user.upsert({ where: { email: 'agent@hajjly.local' }, update: {}, create: { email: 'agent@hajjly.local', role: 'AGENT', firstName: 'Sample', lastName: 'Agent', onboardedAt: new Date() } });
-    await prisma.user.upsert({ where: { email: 'operator@hajjly.local' }, update: {}, create: { email: 'operator@hajjly.local', role: 'OPERATOR', operatorId: operator.id, firstName: 'Sample', lastName: 'Operator', onboardedAt: new Date() } });
+    const devPasswordHash = await hashPassword('HajjlyDev123!');
+    await prisma.user.upsert({ where: { email: 'admin@hajjly.local' }, update: {}, create: { email: 'admin@hajjly.local', passwordHash: devPasswordHash, emailVerified: true, role: 'ADMIN', firstName: 'Sample', lastName: 'Admin', onboardedAt: new Date() } });
+    await prisma.user.upsert({ where: { email: 'agent@hajjly.local' }, update: {}, create: { email: 'agent@hajjly.local', passwordHash: devPasswordHash, emailVerified: true, role: 'AGENT', firstName: 'Sample', lastName: 'Agent', onboardedAt: new Date() } });
+    await prisma.user.upsert({ where: { email: 'operator@hajjly.local' }, update: {}, create: { email: 'operator@hajjly.local', passwordHash: devPasswordHash, emailVerified: true, role: 'OPERATOR', operatorId: operator.id, firstName: 'Sample', lastName: 'Operator', onboardedAt: new Date() } });
 
     const terms = [
       '## What you are booking',

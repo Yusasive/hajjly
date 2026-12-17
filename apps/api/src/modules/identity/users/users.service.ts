@@ -1,8 +1,9 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma, type Role, type User } from '@prisma/client';
-import { CONSENT_VERSIONS, type ConsentType, type MeResponse, type OtpChannel, type RecordConsent } from '@hajjly/shared';
+import { CONSENT_VERSIONS, MFA_ROLES, type ConsentType, type MeResponse, type RecordConsent } from '@hajjly/shared';
 import type { z } from 'zod';
 import type { updateProfileSchema } from '@hajjly/shared';
+import type { GoogleIdentity } from '../../../integrations/google/google-auth.provider';
 import { AuditService } from '../../../platform/audit/audit.service';
 import { ApiError } from '../../../platform/http/api-error';
 import { OutboxService } from '../../../platform/outbox/outbox.service';
@@ -21,31 +22,110 @@ export class UsersService {
     private readonly outbox: OutboxService,
   ) {}
 
-  /** Called after a successful OTP: returns the user, creating a traveller on first sign-in. */
-  async findOrCreateVerified(channel: OtpChannel, identifier: string): Promise<User> {
-    const where: Prisma.UserWhereUniqueInput = channel === 'PHONE' ? { phone: identifier } : { email: identifier };
-    const verified = channel === 'PHONE' ? { phoneVerified: true } : { emailVerified: true };
-
-    const existing = await this.prisma.user.findUnique({ where });
+  /** Creates or updates an unverified traveller account for email+password signup. */
+  async registerWithPassword(input: { email: string; passwordHash: string; firstName?: string; lastName?: string }): Promise<User> {
+    const existing = await this.prisma.user.findUnique({ where: { email: input.email } });
     if (existing) {
-      const alreadyVerified = channel === 'PHONE' ? existing.phoneVerified : existing.emailVerified;
-      return alreadyVerified ? existing : this.prisma.user.update({ where: { id: existing.id }, data: verified });
+      if (existing.emailVerified || existing.role !== 'TRAVELLER' || existing.googleSub) {
+        throw new ApiError('EMAIL_ALREADY_REGISTERED', 'An account with this email already exists. Try signing in instead.', HttpStatus.CONFLICT);
+      }
+      return this.prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          passwordHash: input.passwordHash,
+          ...(input.firstName ? { firstName: input.firstName } : {}),
+          ...(input.lastName ? { lastName: input.lastName } : {}),
+        },
+      });
+    }
+
+    try {
+      return await this.prisma.user.create({
+        data: {
+          email: input.email,
+          passwordHash: input.passwordHash,
+          firstName: input.firstName ?? null,
+          lastName: input.lastName ?? null,
+          emailVerified: false,
+        },
+      });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ApiError('EMAIL_ALREADY_REGISTERED', 'An account with this email already exists. Try signing in instead.', HttpStatus.CONFLICT);
+      }
+      throw err;
+    }
+  }
+
+  /** Marks an email+password signup as verified and emits registration audit/outbox events. */
+  async markEmailVerified(email: string): Promise<User> {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.user.findUnique({ where: { email } });
+      if (!existing) throw ApiError.notFound('Account');
+      if (existing.emailVerified) return existing;
+      const user = await tx.user.update({ where: { id: existing.id }, data: { emailVerified: true } });
+      await this.audit.record(tx, { action: 'USER_REGISTERED', entityType: 'User', entityId: user.id, actorId: user.id, actorRole: user.role, after: { method: 'EMAIL_PASSWORD' } });
+      await this.outbox.write(tx, { eventType: 'user.registered', aggregateType: 'User', aggregateId: user.id, payload: { userId: user.id, method: 'EMAIL_PASSWORD' } });
+      return user;
+    });
+  }
+
+  async findByEmail(email: string): Promise<User | null> {
+    return this.prisma.user.findUnique({ where: { email } });
+  }
+
+  /** Finds or creates a traveller account from a verified Google ID token. Rejects staff/operator roles. */
+  async findOrCreateGoogleTraveller(identity: GoogleIdentity): Promise<User> {
+    const bySub = await this.prisma.user.findUnique({ where: { googleSub: identity.sub } });
+    const existing = bySub ?? (await this.prisma.user.findUnique({ where: { email: identity.email } }));
+
+    if (existing) {
+      if (MFA_ROLES.includes(existing.role)) {
+        throw new ApiError('GOOGLE_SSO_NOT_ALLOWED', 'Staff and operator accounts must sign in with email and password.', HttpStatus.FORBIDDEN);
+      }
+      if (existing.googleSub && existing.googleSub !== identity.sub) {
+        throw new ApiError('CONFLICT', 'This email is already linked to a different Google account.', HttpStatus.CONFLICT);
+      }
+      return this.prisma.user.update({
+        where: { id: existing.id },
+        data: {
+          googleSub: identity.sub,
+          emailVerified: true,
+          ...(existing.firstName ? {} : identity.firstName ? { firstName: identity.firstName } : {}),
+          ...(existing.lastName ? {} : identity.lastName ? { lastName: identity.lastName } : {}),
+        },
+      });
     }
 
     try {
       return await this.prisma.$transaction(async (tx) => {
-        const user = await tx.user.create({ data: { ...(channel === 'PHONE' ? { phone: identifier } : { email: identifier }), ...verified } });
-        await this.audit.record(tx, { action: 'USER_REGISTERED', entityType: 'User', entityId: user.id, actorId: user.id, actorRole: user.role, after: { channel } });
-        await this.outbox.write(tx, { eventType: 'user.registered', aggregateType: 'User', aggregateId: user.id, payload: { userId: user.id, channel } });
+        const user = await tx.user.create({
+          data: {
+            email: identity.email,
+            googleSub: identity.sub,
+            emailVerified: true,
+            firstName: identity.firstName ?? null,
+            lastName: identity.lastName ?? null,
+          },
+        });
+        await this.audit.record(tx, { action: 'USER_REGISTERED', entityType: 'User', entityId: user.id, actorId: user.id, actorRole: user.role, after: { method: 'GOOGLE_SSO' } });
+        await this.outbox.write(tx, { eventType: 'user.registered', aggregateType: 'User', aggregateId: user.id, payload: { userId: user.id, method: 'GOOGLE_SSO' } });
         return user;
       });
     } catch (err) {
-      // Two first sign-ins raced: the other request created the user.
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        return this.prisma.user.findUniqueOrThrow({ where });
+        return this.prisma.user.findUniqueOrThrow({ where: { email: identity.email } });
       }
       throw err;
     }
+  }
+
+  async updatePassword(userId: string, passwordHash: string): Promise<User> {
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.update({ where: { id: userId }, data: { passwordHash, emailVerified: true } });
+      await this.audit.record(tx, { action: 'PASSWORD_RESET', entityType: 'User', entityId: userId, actorId: userId, actorRole: user.role });
+      return user;
+    });
   }
 
   async getMe(userId: string): Promise<MeResponse> {

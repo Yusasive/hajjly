@@ -5,15 +5,25 @@
  */
 import { PrismaClient } from '@prisma/client';
 import { parseArgs } from 'node:util';
+import { hashPassword } from '../modules/identity';
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { email: { type: 'string' }, first: { type: 'string' }, last: { type: 'string' }, force: { type: 'boolean', default: false } } });
+  const { values } = parseArgs({
+    options: {
+      email: { type: 'string' },
+      first: { type: 'string' },
+      last: { type: 'string' },
+      password: { type: 'string' },
+      force: { type: 'boolean', default: false },
+    },
+  });
   const email = values.email?.trim().toLowerCase();
-  if (!email || !values.first || !values.last) {
-    console.error('Usage: create-admin --email <email> --first <first name> --last <last name> [--force]');
+  if (!email || !values.first || !values.last || !values.password || values.password.length < 8) {
+    console.error('Usage: create-admin --email <email> --first <first name> --last <last name> --password <min 8 chars> [--force]');
     process.exit(2);
   }
 
+  const passwordHash = await hashPassword(values.password);
   const prisma = new PrismaClient();
   try {
     const admins = await prisma.user.count({ where: { role: 'ADMIN' } });
@@ -22,11 +32,13 @@ async function main(): Promise<void> {
       process.exit(1);
     }
     const user = await prisma.$transaction(async (tx) => {
-      const created = await tx.user.create({ data: { email, firstName: values.first!, lastName: values.last!, role: 'ADMIN', emailVerified: false, onboardedAt: new Date() } });
+      const created = await tx.user.create({
+        data: { email, passwordHash, firstName: values.first!, lastName: values.last!, role: 'ADMIN', emailVerified: true, onboardedAt: new Date() },
+      });
       await tx.auditLog.create({ data: { actorRole: 'SYSTEM', action: 'ADMIN_BOOTSTRAPPED', entityType: 'User', entityId: created.id, after: { email } } });
       return created;
     });
-    console.log(`Admin created: ${user.email} (${user.id}). Sign in at /auth with this email, then set up your authenticator app.`);
+    console.log(`Admin created: ${user.email} (${user.id}). Sign in at /auth with email and password, then set up your authenticator app.`);
   } finally {
     await prisma.$disconnect();
   }

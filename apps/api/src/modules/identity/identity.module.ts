@@ -4,7 +4,7 @@ import { APP_CONFIG, AppConfig } from '../../platform/config/config';
 import { AuthController } from './auth/auth.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { CsrfGuard } from './auth/csrf.guard';
-import { OtpService } from './auth/otp.service';
+import { EmailCodeService } from './auth/email-code.service';
 import { RolesGuard } from './auth/roles.guard';
 import { SessionService } from './auth/session.service';
 import { MfaService } from './auth/mfa.service';
@@ -22,7 +22,7 @@ import { UsersService } from './users/users.service';
     }),
   ],
   controllers: [AuthController, UsersController, StaffUsersController],
-  providers: [OtpService, SessionService, MfaService, UsersService, StaffUsersService, UserStatusStateMachine, AuthGuard, RolesGuard, CsrfGuard],
+  providers: [EmailCodeService, SessionService, MfaService, UsersService, StaffUsersService, UserStatusStateMachine, AuthGuard, RolesGuard, CsrfGuard],
   exports: [AuthGuard, RolesGuard, CsrfGuard, SessionService, UsersService, StaffUsersService],
 })
 export class IdentityModule {}

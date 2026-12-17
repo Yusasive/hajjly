@@ -2,26 +2,34 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Inject, Post, Req, Res } f
 import { Throttle } from '@nestjs/throttler';
 import {
   MFA_ROLES,
+  forgotPasswordSchema,
+  googleAuthSchema,
+  loginSchema,
   mfaTokenSchema,
   mfaVerifySchema,
-  otpRequestSchema,
-  otpVerifySchema,
+  registerSchema,
+  resendVerificationSchema,
+  resetPasswordSchema,
+  verifyEmailSchema,
+  type CodeRequestResult,
   type MfaEnrolment,
-  type OtpRequestResult,
+  type RegisterResult,
   type SessionResult,
   type SignInResult,
 } from '@hajjly/shared';
 import type { User } from '@prisma/client';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { GOOGLE_AUTH_PROVIDER, type GoogleAuthProvider } from '../../../integrations/google/google-auth.provider';
 import { APP_CONFIG, AppConfig } from '../../../platform/config/config';
 import { ApiError } from '../../../platform/http/api-error';
 import { ZodPipe } from '../../../platform/http/zod.pipe';
 import { UsersService } from '../users/users.service';
 import { clearSessionCookies, COOKIE, setCsrfCookie, setSessionCookies } from './cookies';
 import { Public } from './decorators';
+import { CODE_POLICY, EmailCodeService } from './email-code.service';
 import { MfaService } from './mfa.service';
-import { OtpService } from './otp.service';
+import { dummyPasswordVerify, hashPassword, verifyPassword } from './password';
 import { SessionService } from './session.service';
 
 const refreshBodySchema = z.object({ refreshToken: z.string().min(20).optional() }).default({});
@@ -30,10 +38,11 @@ const refreshBodySchema = z.object({ refreshToken: z.string().min(20).optional()
 @Controller('auth')
 export class AuthController {
   constructor(
-    private readonly otp: OtpService,
+    private readonly codes: EmailCodeService,
     private readonly sessions: SessionService,
     private readonly users: UsersService,
     private readonly mfa: MfaService,
+    @Inject(GOOGLE_AUTH_PROVIDER) private readonly google: GoogleAuthProvider,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -43,33 +52,101 @@ export class AuthController {
     return { csrfToken: setCsrfCookie(res, this.config) };
   }
 
+  /** Traveller signup with email and password. Sends a 6-digit email verification code. */
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  @Post('otp/request')
-  @HttpCode(HttpStatus.ACCEPTED)
-  request(@Body(new ZodPipe(otpRequestSchema)) body: ReturnType<typeof otpRequestSchema.parse>, @Req() req: Request): Promise<OtpRequestResult> {
-    return this.otp.request(body.channel, body.identifier, req.ip);
+  @Post('register')
+  @HttpCode(HttpStatus.CREATED)
+  async register(@Body(new ZodPipe(registerSchema)) body: ReturnType<typeof registerSchema.parse>, @Req() req: Request): Promise<RegisterResult> {
+    const passwordHash = await hashPassword(body.password);
+    await this.users.registerWithPassword({ email: body.email, passwordHash, firstName: body.firstName, lastName: body.lastName });
+    const sent = await this.codes.send('VERIFY_EMAIL', body.email, req.ip);
+    return { email: body.email, verificationRequired: true, ...sent };
   }
 
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
-  @Post('otp/verify')
+  @Post('verify-email')
   @HttpCode(HttpStatus.OK)
-  async verify(@Body(new ZodPipe(otpVerifySchema)) body: ReturnType<typeof otpVerifySchema.parse>, @Res({ passthrough: true }) res: Response): Promise<SignInResult> {
-    await this.otp.verify(body.channel, body.identifier, body.code);
-    const user = await this.users.findOrCreateVerified(body.channel, body.identifier);
-
+  async verifyEmail(@Body(new ZodPipe(verifyEmailSchema)) body: ReturnType<typeof verifyEmailSchema.parse>, @Res({ passthrough: true }) res: Response): Promise<SessionResult> {
+    await this.codes.verify('VERIFY_EMAIL', body.email, body.code);
+    const user = await this.users.markEmailVerified(body.email);
     if (user.status !== 'ACTIVE') throw ApiError.forbidden('This account is suspended. Contact support.');
-    if (MFA_ROLES.includes(user.role)) {
-      // TRD 9.1: staff and operators sign in with email, then TOTP. No session yet.
-      if (body.channel !== 'EMAIL') {
-        throw new ApiError('MFA_REQUIRED', 'Staff and operator accounts sign in with their work email.', HttpStatus.FORBIDDEN);
-      }
-      return { kind: 'MFA_REQUIRED', mfaToken: this.mfa.issueChallengeToken(user.id), enrolmentRequired: !user.mfaSecret };
-    }
-
     return this.startSession(user, res);
   }
 
-  /** First staff sign-in: returns the authenticator secret and QR URI. */
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('verify-email/resend')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async resendVerification(@Body(new ZodPipe(resendVerificationSchema)) body: ReturnType<typeof resendVerificationSchema.parse>, @Req() req: Request): Promise<CodeRequestResult> {
+    const user = await this.users.findByEmail(body.email);
+    if (user && !user.emailVerified && user.status === 'ACTIVE') {
+      return this.codes.send('VERIFY_EMAIL', body.email, req.ip);
+    }
+    return { resendAfterSeconds: CODE_POLICY.resendSeconds, expiresInSeconds: CODE_POLICY.ttlSeconds };
+  }
+
+  /** Sign in with email and password (Travellers get a session; Staff/Operators get an MFA challenge). */
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('login')
+  @HttpCode(HttpStatus.OK)
+  async login(@Body(new ZodPipe(loginSchema)) body: ReturnType<typeof loginSchema.parse>, @Res({ passthrough: true }) res: Response): Promise<SignInResult> {
+    const user = await this.users.findByEmail(body.email);
+    if (!user || !user.passwordHash) {
+      await dummyPasswordVerify(body.password);
+      throw new ApiError('INVALID_CREDENTIALS', 'Invalid email or password.', HttpStatus.UNAUTHORIZED);
+    }
+    const ok = await verifyPassword(body.password, user.passwordHash);
+    if (!ok) {
+      throw new ApiError('INVALID_CREDENTIALS', 'Invalid email or password.', HttpStatus.UNAUTHORIZED);
+    }
+    if (user.status !== 'ACTIVE') {
+      throw ApiError.forbidden('This account is suspended. Contact support.');
+    }
+    if (MFA_ROLES.includes(user.role)) {
+      return { kind: 'MFA_REQUIRED', mfaToken: this.mfa.issueChallengeToken(user.id), enrolmentRequired: !user.mfaSecret };
+    }
+    if (!user.emailVerified) {
+      throw new ApiError('EMAIL_NOT_VERIFIED', 'Please verify your email address before signing in.', HttpStatus.FORBIDDEN, { email: user.email });
+    }
+    return this.startSession(user, res);
+  }
+
+  /** Traveller sign-in or sign-up with a Google ID token. Refused for staff and operator roles. */
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('google')
+  @HttpCode(HttpStatus.OK)
+  async googleSignIn(@Body(new ZodPipe(googleAuthSchema)) body: ReturnType<typeof googleAuthSchema.parse>, @Res({ passthrough: true }) res: Response): Promise<SessionResult> {
+    const identity = await this.google.verifyIdToken(body.idToken);
+    const user = await this.users.findOrCreateGoogleTraveller(identity);
+    if (user.status !== 'ACTIVE') throw ApiError.forbidden('This account is suspended. Contact support.');
+    return this.startSession(user, res);
+  }
+
+  /** Sends a 6-digit password reset code if the account exists. Always returns 202 to prevent email enumeration. */
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('password/forgot')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async forgotPassword(@Body(new ZodPipe(forgotPasswordSchema)) body: ReturnType<typeof forgotPasswordSchema.parse>, @Req() req: Request): Promise<CodeRequestResult> {
+    const user = await this.users.findByEmail(body.email);
+    if (user && user.status === 'ACTIVE') {
+      return this.codes.send('RESET_PASSWORD', body.email, req.ip);
+    }
+    return { resendAfterSeconds: CODE_POLICY.resendSeconds, expiresInSeconds: CODE_POLICY.ttlSeconds };
+  }
+
+  /** Verifies the reset code, updates the password, and revokes all active sessions for the user. */
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Post('password/reset')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async resetPassword(@Body(new ZodPipe(resetPasswordSchema)) body: ReturnType<typeof resetPasswordSchema.parse>): Promise<void> {
+    await this.codes.verify('RESET_PASSWORD', body.email, body.code);
+    const user = await this.users.findByEmail(body.email);
+    if (!user || user.status !== 'ACTIVE') throw ApiError.forbidden('This account cannot reset its password.');
+    const passwordHash = await hashPassword(body.newPassword);
+    await this.users.updatePassword(user.id, passwordHash);
+    await this.sessions.revokeAllForUser(user.id, 'SESSION_REVOKED_PASSWORD_RESET');
+  }
+
+  /** First staff/operator sign-in: returns the authenticator secret and QR URI. */
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('mfa/enrol')
   @HttpCode(HttpStatus.OK)

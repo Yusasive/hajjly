@@ -55,6 +55,8 @@ const schema = z
     CLAMAV_PORT: z.coerce.number().int().default(3310),
     /** Optional Sentry DSN for error tracking (TRD 15). Blank disables Sentry. */
     SENTRY_DSN: blankIsUnset(z.string().url()),
+    /** Optional Google OAuth 2.0 Client ID for traveller Google SSO. Blank returns 503 on /auth/google. */
+    GOOGLE_CLIENT_ID: blankIsUnset(z.string().min(10)),
   })
   .superRefine((env, ctx) => {
     const live = env.NODE_ENV === 'staging' || env.NODE_ENV === 'production';

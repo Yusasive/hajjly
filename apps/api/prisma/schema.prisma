@@ -107,6 +107,8 @@ model User {
   lastName      String?
   phone         String?    @unique
   email         String?    @unique
+  passwordHash  String? // scrypt hash for email+password auth; null for Google-only or pending-invite accounts
+  googleSub     String?    @unique // Google OIDC subject ID (travellers only)
   phoneVerified Boolean    @default(false)
   emailVerified Boolean    @default(false)
   profession    String?

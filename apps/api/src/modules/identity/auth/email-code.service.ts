@@ -1,87 +1,93 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import Redis from 'ioredis';
-import type { OtpChannel, OtpRequestResult } from '@hajjly/shared';
+import type { CodeRequestResult } from '@hajjly/shared';
 import { EMAIL_PROVIDER, EmailProvider } from '../../../integrations/email/email.provider';
-import { SMS_PROVIDER, SmsProvider } from '../../../integrations/sms/sms.provider';
 import { APP_CONFIG, AppConfig } from '../../../platform/config/config';
 import { ApiError } from '../../../platform/http/api-error';
 import { REDIS } from '../../../platform/redis/redis.module';
 
-/** TRD 9.1: 6 digits, 10-minute expiry, 5 attempts, resend after 60 seconds. */
-export const OTP_POLICY = {
+export type EmailCodePurpose = 'VERIFY_EMAIL' | 'RESET_PASSWORD';
+
+/** 6 digits, 10-minute expiry, 5 attempts, resend after 60 seconds. */
+export const CODE_POLICY = {
   ttlSeconds: 600,
   maxAttempts: 5,
   resendSeconds: 60,
-  maxSendsPerIdentifierPerHour: 10,
+  maxSendsPerEmailPerHour: 10,
   maxSendsPerIpPerHour: 30,
 } as const;
 
 @Injectable()
-export class OtpService {
+export class EmailCodeService {
   constructor(
     @Inject(REDIS) private readonly redis: Redis,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
-    @Inject(SMS_PROVIDER) private readonly sms: SmsProvider,
     @Inject(EMAIL_PROVIDER) private readonly email: EmailProvider,
   ) {}
 
-  async request(channel: OtpChannel, identifier: string, ip: string | undefined): Promise<OtpRequestResult> {
-    const id = `${channel}:${identifier}`;
+  async send(purpose: EmailCodePurpose, emailAddress: string, ip: string | undefined): Promise<CodeRequestResult> {
+    const id = `${purpose}:${emailAddress}`;
 
-    const cooldownTtl = await this.redis.ttl(`otp:cooldown:${id}`);
+    const cooldownTtl = await this.redis.ttl(`ecode:cooldown:${id}`);
     if (cooldownTtl > 0) {
       throw new ApiError('OTP_RESEND_TOO_SOON', `Please wait ${cooldownTtl} seconds before requesting another code.`, HttpStatus.TOO_MANY_REQUESTS, {
         retryAfterSeconds: cooldownTtl,
       });
     }
-    await this.enforceHourlyCap(`otp:sends:id:${id}`, OTP_POLICY.maxSendsPerIdentifierPerHour);
-    if (ip) await this.enforceHourlyCap(`otp:sends:ip:${ip}`, OTP_POLICY.maxSendsPerIpPerHour);
+    await this.enforceHourlyCap(`ecode:sends:id:${id}`, CODE_POLICY.maxSendsPerEmailPerHour);
+    if (ip) await this.enforceHourlyCap(`ecode:sends:ip:${ip}`, CODE_POLICY.maxSendsPerIpPerHour);
 
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
     await this.redis
       .multi()
-      .set(`otp:code:${id}`, this.hash(id, code), 'EX', OTP_POLICY.ttlSeconds)
-      .del(`otp:attempts:${id}`)
-      .set(`otp:cooldown:${id}`, '1', 'EX', OTP_POLICY.resendSeconds)
+      .set(`ecode:code:${id}`, this.hash(id, code), 'EX', CODE_POLICY.ttlSeconds)
+      .del(`ecode:attempts:${id}`)
+      .set(`ecode:cooldown:${id}`, '1', 'EX', CODE_POLICY.resendSeconds)
       .exec();
 
-    const text = `Your Hajjly code is ${code}. It expires in 10 minutes. Do not share it with anyone.`;
-    if (channel === 'PHONE') {
-      await this.sms.send({ to: identifier, body: text, kind: 'OTP' });
+    if (purpose === 'VERIFY_EMAIL') {
+      await this.email.send({
+        to: emailAddress,
+        subject: `Verify your Hajjly email: ${code}`,
+        text: `Your Hajjly verification code is ${code}. It expires in 10 minutes. Do not share it with anyone.`,
+      });
     } else {
-      await this.email.send({ to: identifier, subject: `Your Hajjly code: ${code}`, text });
+      await this.email.send({
+        to: emailAddress,
+        subject: `Reset your Hajjly password: ${code}`,
+        text: `Your Hajjly password reset code is ${code}. It expires in 10 minutes. If you did not request this, you can ignore this email.`,
+      });
     }
 
-    return { resendAfterSeconds: OTP_POLICY.resendSeconds, expiresInSeconds: OTP_POLICY.ttlSeconds };
+    return { resendAfterSeconds: CODE_POLICY.resendSeconds, expiresInSeconds: CODE_POLICY.ttlSeconds };
   }
 
   /** Verifies and consumes the code. A code can be used once. */
-  async verify(channel: OtpChannel, identifier: string, code: string): Promise<void> {
-    const id = `${channel}:${identifier}`;
-    const stored = await this.redis.get(`otp:code:${id}`);
+  async verify(purpose: EmailCodePurpose, emailAddress: string, code: string): Promise<void> {
+    const id = `${purpose}:${emailAddress}`;
+    const stored = await this.redis.get(`ecode:code:${id}`);
     if (!stored) {
       throw new ApiError('OTP_EXPIRED', 'This code has expired. Request a new one.', HttpStatus.BAD_REQUEST);
     }
 
-    const attempts = await this.redis.incr(`otp:attempts:${id}`);
-    if (attempts === 1) await this.redis.expire(`otp:attempts:${id}`, OTP_POLICY.ttlSeconds);
-    if (attempts > OTP_POLICY.maxAttempts) {
-      await this.redis.del(`otp:code:${id}`);
+    const attempts = await this.redis.incr(`ecode:attempts:${id}`);
+    if (attempts === 1) await this.redis.expire(`ecode:attempts:${id}`, CODE_POLICY.ttlSeconds);
+    if (attempts > CODE_POLICY.maxAttempts) {
+      await this.redis.del(`ecode:code:${id}`);
       throw new ApiError('OTP_TOO_MANY_ATTEMPTS', 'Too many wrong codes. Request a new one.', HttpStatus.TOO_MANY_REQUESTS);
     }
 
     const expected = Buffer.from(stored, 'hex');
     const actual = Buffer.from(this.hash(id, code), 'hex');
     if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
-      const remaining = OTP_POLICY.maxAttempts - attempts;
-      if (remaining <= 0) await this.redis.del(`otp:code:${id}`);
+      const remaining = CODE_POLICY.maxAttempts - attempts;
+      if (remaining <= 0) await this.redis.del(`ecode:code:${id}`);
       throw new ApiError('OTP_INVALID', 'That code is not right.', HttpStatus.BAD_REQUEST, { attemptsRemaining: remaining });
     }
 
-    // Consume atomically: only the request that deletes the key wins.
-    const deleted = await this.redis.del(`otp:code:${id}`);
-    await this.redis.del(`otp:attempts:${id}`);
+    const deleted = await this.redis.del(`ecode:code:${id}`);
+    await this.redis.del(`ecode:attempts:${id}`);
     if (deleted !== 1) {
       throw new ApiError('OTP_EXPIRED', 'This code has already been used. Request a new one.', HttpStatus.BAD_REQUEST);
     }

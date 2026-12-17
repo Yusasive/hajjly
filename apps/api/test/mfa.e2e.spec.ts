@@ -1,38 +1,39 @@
 import { INestApplication } from '@nestjs/common';
 import Redis from 'ioredis';
 import request from 'supertest';
+import { hashPassword } from '../src/modules/identity';
 import { PrismaService } from '../src/platform/prisma/prisma.service';
-import { Client, cookieFrom, createTestApp, FakeOutbox, signInStaff, totpNow, uniqueEmail } from './helpers';
+import { Client, cookieFrom, createTestApp, FakeGoogleAuth, FakeOutbox, signInStaff, totpNow, uniqueEmail } from './helpers';
 
-describe('Staff and operator MFA (M2)', () => {
+describe('Staff and operator MFA (Email+Password + TOTP)', () => {
   let app: INestApplication;
   let messages: FakeOutbox;
   let redis: Redis;
   let prisma: PrismaService;
+  let google: FakeGoogleAuth;
 
   beforeAll(async () => {
-    ({ app, messages, redis } = await createTestApp());
+    ({ app, messages, redis, google } = await createTestApp());
     prisma = app.get(PrismaService);
   });
   beforeEach(() => redis.flushdb());
   afterAll(() => app.close());
 
-  async function emailStep(email: string) {
-    await redis.del(`otp:cooldown:EMAIL:${email}`); // same person signing in again within the 60-second resend window
+  async function passwordStep(email: string, password = 'StaffPass123!') {
     const client = await new Client(app).init();
-    await client.post('/auth/otp/request', { channel: 'EMAIL', identifier: email });
-    const res = await client.post('/auth/otp/verify', { channel: 'EMAIL', identifier: email, code: messages.lastCodeFor(email) });
+    const res = await client.post('/auth/login', { email, password });
     return { client, res };
   }
 
   it('enrols an authenticator on first sign-in, then requires it every time', async () => {
     const email = uniqueEmail('admin');
-    const admin = await prisma.user.create({ data: { email, role: 'ADMIN', firstName: 'Amina', lastName: 'Admin', emailVerified: true, onboardedAt: new Date() } });
+    const passwordHash = await hashPassword('StaffPass123!');
+    const admin = await prisma.user.create({ data: { email, passwordHash, role: 'ADMIN', firstName: 'Amina', lastName: 'Admin', emailVerified: true, onboardedAt: new Date() } });
 
-    const { client, res: challenge } = await emailStep(email);
+    const { client, res: challenge } = await passwordStep(email);
     expect(challenge.status).toBe(200);
     expect(challenge.body).toMatchObject({ kind: 'MFA_REQUIRED', enrolmentRequired: true });
-    expect(cookieFrom(challenge, 'hj_at')).toBeUndefined(); // no session after the email code alone
+    expect(cookieFrom(challenge, 'hj_at')).toBeUndefined(); // no session after password alone
 
     const enrol = await client.post('/auth/mfa/enrol', { mfaToken: challenge.body.mfaToken });
     expect(enrol.status).toBe(200);
@@ -53,7 +54,7 @@ describe('Staff and operator MFA (M2)', () => {
     expect(await prisma.auditLog.count({ where: { action: 'MFA_ENROLLED', entityId: admin.id } })).toBe(1);
 
     // Next sign-in: no enrolment; the code just used is refused (replay), the next one works.
-    const again = await emailStep(email);
+    const again = await passwordStep(email);
     expect(again.res.body).toMatchObject({ kind: 'MFA_REQUIRED', enrolmentRequired: false });
     const replay = await again.client.post('/auth/mfa/verify', { mfaToken: again.res.body.mfaToken, code: totpNow(secret) });
     expect(replay.body.error.message).toMatch(/already used/);
@@ -67,25 +68,26 @@ describe('Staff and operator MFA (M2)', () => {
 
   it('an MFA challenge token is not a session', async () => {
     const email = uniqueEmail('agent');
-    await prisma.user.create({ data: { email, role: 'AGENT', emailVerified: true } });
-    const { res } = await emailStep(email);
+    await prisma.user.create({ data: { email, passwordHash: await hashPassword('StaffPass123!'), role: 'AGENT', emailVerified: true } });
+    const { res } = await passwordStep(email);
     const me = await request(app.getHttpServer()).get('/api/v1/me').set('Authorization', `Bearer ${res.body.mfaToken}`);
     expect(me.status).toBe(401);
   });
 
-  it('staff cannot sign in by phone', async () => {
-    const phone = '+2348039999001';
-    await prisma.user.upsert({ where: { phone }, update: {}, create: { phone, role: 'AGENT', phoneVerified: true } });
+  it('staff cannot bypass MFA using Google SSO', async () => {
+    const email = uniqueEmail('agent.google');
+    await prisma.user.create({ data: { email, role: 'AGENT', emailVerified: true } });
+    const token = google.register('google-staff-bypass-token-1234567890', { sub: `sub-${Date.now()}`, email });
     const client = await new Client(app).init();
-    const res = await client.signIn(messages, phone);
+    const res = await client.post('/auth/google', { idToken: token });
     expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('MFA_REQUIRED');
+    expect(res.body.error.code).toBe('GOOGLE_SSO_NOT_ALLOWED');
   });
 
   it('locks the challenge after 5 wrong codes', async () => {
-    const { userId, secret } = await signInStaff(app, messages, { role: 'AGENT' });
+    const { userId, secret, password } = await signInStaff(app, messages, { role: 'AGENT' });
     const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    const { client, res } = await emailStep(user.email!);
+    const { client, res } = await passwordStep(user.email!, password);
     const bad = totpNow(secret) === '000000' ? '111111' : '000000';
     for (let i = 0; i < 5; i++) await client.post('/auth/mfa/verify', { mfaToken: res.body.mfaToken, code: bad });
     const locked = await client.post('/auth/mfa/verify', { mfaToken: res.body.mfaToken, code: totpNow(secret, 1) });
