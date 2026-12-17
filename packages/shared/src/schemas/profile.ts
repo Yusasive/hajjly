@@ -13,6 +13,17 @@ export const updateProfileSchema = z.object({
 });
 export type UpdateProfile = z.input<typeof updateProfileSchema>;
 
+const AVATAR_DATA_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
+export const updateAvatarSchema = z.object({
+  avatarUrl: z
+    .string()
+    .max(95_000, 'Image is too large. Choose a smaller photo.')
+    .regex(AVATAR_DATA_URL, 'Choose a JPEG, PNG or WebP image.')
+    .nullable(),
+});
+export type UpdateAvatar = z.input<typeof updateAvatarSchema>;
+
 export const recordConsentSchema = z.object({
   type: z.enum(CONSENT_TYPES),
   version: z.string().min(1).max(32),

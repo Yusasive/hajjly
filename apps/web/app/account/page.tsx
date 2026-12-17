@@ -5,7 +5,7 @@ import { Button, Card, Field, Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AccountSecurity } from '@/components/account-security';
 import { NotificationSettings } from '@/components/notification-settings';
 import { api, ApiClientError } from '@/lib/api';
@@ -41,6 +41,9 @@ export default function AccountPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const [saveSuccess, setSaveSuccess] = useState<string>();
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string>();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (me.data === null) router.replace('/auth');
@@ -121,6 +124,55 @@ export default function AccountPage() {
     }
   };
 
+  const handleAvatarFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarError(undefined);
+    setSaveSuccess(undefined);
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setAvatarError('Choose a JPEG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setAvatarError('Image must be under 10 MB.');
+      return;
+    }
+
+    setAvatarBusy(true);
+    try {
+      const dataUrl = await resizeAvatarToDataUrl(file);
+      const updated = await api<MeResponse>('/me/avatar', {
+        method: 'PATCH',
+        body: { avatarUrl: dataUrl },
+      });
+      queryClient.setQueryData(meQueryKey, updated);
+      setSaveSuccess('Profile photo updated.');
+    } catch (err) {
+      setAvatarError(err instanceof ApiClientError ? err.message : 'Could not upload profile photo.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
+  const removeAvatar = async () => {
+    setAvatarBusy(true);
+    setAvatarError(undefined);
+    setSaveSuccess(undefined);
+    try {
+      const updated = await api<MeResponse>('/me/avatar', {
+        method: 'PATCH',
+        body: { avatarUrl: null },
+      });
+      queryClient.setQueryData(meQueryKey, updated);
+      setSaveSuccess('Profile photo removed.');
+    } catch (err) {
+      setAvatarError(err instanceof ApiClientError ? err.message : 'Could not remove profile photo.');
+    } finally {
+      setAvatarBusy(false);
+    }
+  };
+
   const signOut = async () => {
     await api('/auth/logout', { method: 'POST' });
     queryClient.setQueryData(meQueryKey, null);
@@ -133,8 +185,37 @@ export default function AccountPage() {
       <Card className="flex flex-col gap-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-[#0d6b47] text-xl font-bold text-white shadow-xs">
-              {initials}
+            <div className="flex flex-col items-center gap-1.5">
+              <div className="relative flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#0d6b47] text-xl font-bold text-white shadow-xs">
+                {user.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={user.avatarUrl} alt={fullName} className="size-full object-cover" />
+                ) : (
+                  initials
+                )}
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only"
+                onChange={handleAvatarFile}
+              />
+              <div className="flex items-center gap-2 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  disabled={avatarBusy}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="text-[#0d6b47] hover:underline disabled:opacity-50"
+                >
+                  {avatarBusy ? 'Saving…' : user.avatarUrl ? 'Change' : 'Upload photo'}
+                </button>
+                {user.avatarUrl && !avatarBusy && (
+                  <button type="button" onClick={removeAvatar} className="text-[#52645d] hover:text-[#a32620] hover:underline">
+                    Remove
+                  </button>
+                )}
+              </div>
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -215,6 +296,7 @@ export default function AccountPage() {
         </div>
       </Card>
 
+      {avatarError && <Notice tone="error">{avatarError}</Notice>}
       {saveSuccess && <Notice tone="success">{saveSuccess}</Notice>}
 
       {/* Personal & Community Details (View or Inline Edit) */}
@@ -408,4 +490,32 @@ export default function AccountPage() {
       <AccountSecurity />
     </div>
   );
+}
+
+/** Center-crops and resizes an image file to a 256×256 square data URL (strips EXIF). */
+function resizeAvatarToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return reject(new Error('Canvas unavailable.'));
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const webp = canvas.toDataURL('image/webp', 0.82);
+        resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.82));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
 }

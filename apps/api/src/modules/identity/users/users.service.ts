@@ -161,6 +161,7 @@ export class UsersService {
         emailVerified: user.emailVerified,
         profession: user.profession,
         city: user.city,
+        avatarUrl: user.avatarUrl,
         interests: user.interests,
         communityTags: user.communityTags,
         onboardedAt: user.onboardedAt?.toISOString() ?? null,
@@ -193,6 +194,7 @@ export class UsersService {
       emailVerified: user.emailVerified,
       profession: user.profession,
       city: user.city,
+      avatarUrl: user.avatarUrl,
       interests: user.interests,
       communityTags: user.communityTags,
       onboardedAt: user.onboardedAt?.toISOString() ?? null,
@@ -227,6 +229,18 @@ export class UsersService {
       if (firstTime) {
         await this.outbox.write(tx, { eventType: 'user.onboarded', aggregateType: 'User', aggregateId: userId, payload: { userId } });
       }
+    });
+    return this.getMe(userId);
+  }
+
+  async updateAvatar(userId: string, avatarUrl: string | null): Promise<MeResponse> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { avatarUrl } });
+      await this.audit.record(tx, {
+        action: avatarUrl ? 'PROFILE_AVATAR_UPDATED' : 'PROFILE_AVATAR_REMOVED',
+        entityType: 'User',
+        entityId: userId,
+      });
     });
     return this.getMe(userId);
   }

@@ -132,6 +132,7 @@ export interface MeResponse {
   emailVerified: boolean;
   profession: string | null;
   city: string | null;
+  avatarUrl: string | null;
   interests: string[];
   communityTags: string[];
   onboardedAt: string | null;

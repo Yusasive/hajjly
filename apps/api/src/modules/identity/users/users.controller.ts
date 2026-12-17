@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post } from '@nestj
 import {
   changePasswordSchema,
   recordConsentSchema,
+  updateAvatarSchema,
   updateProfileSchema,
   type ActiveSessionView,
   type DataExportResponse,
@@ -31,6 +32,12 @@ export class UsersController {
   @Patch()
   update(@CurrentUser() user: AuthUser, @Body(new ZodPipe(updateProfileSchema)) body: ReturnType<typeof updateProfileSchema.parse>): Promise<MeResponse> {
     return this.users.updateProfile(user.id, body);
+  }
+
+  /** Uploads or removes the authenticated user's profile avatar image. */
+  @Patch('avatar')
+  updateAvatar(@CurrentUser() user: AuthUser, @Body(new ZodPipe(updateAvatarSchema)) body: ReturnType<typeof updateAvatarSchema.parse>): Promise<MeResponse> {
+    return this.users.updateAvatar(user.id, body.avatarUrl);
   }
 
   @Post('consents')

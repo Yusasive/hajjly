@@ -1495,6 +1495,53 @@
         }
       }
     },
+    "/api/v1/me/avatar": {
+      "patch": {
+        "operationId": "UsersController_updateAvatar",
+        "tags": [
+          "Identity"
+        ],
+        "summary": "Uploads or removes the authenticated user's profile avatar image.",
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-roles": [
+          "TRAVELLER",
+          "OPERATOR",
+          "AGENT",
+          "ADMIN"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        }
+      }
+    },
     "/api/v1/me/consents": {
       "post": {
         "operationId": "UsersController_consent",

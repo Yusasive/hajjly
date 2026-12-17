@@ -255,8 +255,13 @@ export function TravellerShell({ children }: { children: ReactNode }) {
 
         <div className="tp-side-bottom">
           <div className="mb-2 flex items-center gap-2.5 rounded-xl border border-[#e6ede8] bg-[#f7faf8] px-3 py-2.5">
-            <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#0d6b47] text-xs font-bold text-white">
-              {initials}
+            <span className="inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#0d6b47] text-xs font-bold text-white">
+              {me.data.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={me.data.avatarUrl} alt={fullName} className="size-full object-cover" />
+              ) : (
+                initials
+              )}
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-semibold text-[#11241c]">{fullName}</p>
@@ -286,7 +291,14 @@ export function TravellerShell({ children }: { children: ReactNode }) {
           <div className="tp-bar-right">
             <NoticeBell />
             <Link href="/account" className="flex items-center gap-3">
-              <span className="tp-avatar">{initials}</span>
+              <span className="tp-avatar overflow-hidden">
+                {me.data.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={me.data.avatarUrl} alt={fullName} className="size-full object-cover" />
+                ) : (
+                  initials
+                )}
+              </span>
               <span className="tp-wide-only leading-tight">
                 <strong className="block text-sm text-[#153a30]">{fullName}</strong>
                 <small className="block text-xs text-[#64766f]">Traveller</small>

@@ -122,6 +122,7 @@ model User {
   operatorId    String?    @db.Uuid
   operator      Operator?  @relation(fields: [operatorId], references: [id])
   createdAt     DateTime   @default(now())
+  avatarUrl     String?
   updatedAt     DateTime   @updatedAt
 
   bookings       Booking[]

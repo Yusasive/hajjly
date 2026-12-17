@@ -19,20 +19,20 @@
 
 ## 2. Summary
 
-| # | Milestone | Ends | Main outcome | MVP acceptance criteria closed |
-|---|---|---|---|---|
-| M0 | Decisions and dependencies | Week 2 | Pilot operator, payment route and licensing confirmed | None (enables all) |
-| M1 | Platform foundation | Week 2 | A user can sign up with a one-time code on staging | None |
-| M2 | Cohort catalogue | Week 4 | Admin publishes a cohort; travellers can browse it | None |
-| M3 | Booking engine | Week 6 | Seats can be held, applied for, expired and released correctly | AC1, AC3, AC7 |
-| M4 | Payments | Week 8 | A held seat can be paid for, split to the operator, with a receipt | AC2 |
-| M5 | Documents and tracking | Week 10 | Documents flow from traveller to agent to operator | AC4, AC5, AC6 |
-| M6 | MVP feature complete | Week 12 | Refunds, reconciliation, notifications and support work | AC8, AC9 |
-| M7 | Launch readiness | Week 14 | Security, load and end-to-end tests pass | AC10, AC11 |
-| M8 | Pilot launch | Week 16 | Production live with the pilot cohort open for booking | MVP accepted |
-| M9 | Pilot close-out | Pilot return + 90 days | Pilot cohort travelled and returned; metrics reported | — |
-| M10 | Phase 2 | To plan after M9 | P1 scope | — |
-| M11 | Phase 3 | To plan after M10 | P2 scope | — |
+| #   | Milestone                  | Ends                   | Main outcome                                                       | MVP acceptance criteria closed |
+| --- | -------------------------- | ---------------------- | ------------------------------------------------------------------ | ------------------------------ |
+| M0  | Decisions and dependencies | Week 2                 | Pilot operator, payment route and licensing confirmed              | None (enables all)             |
+| M1  | Platform foundation        | Week 2                 | A user can sign up with a one-time code on staging                 | None                           |
+| M2  | Cohort catalogue           | Week 4                 | Admin publishes a cohort; travellers can browse it                 | None                           |
+| M3  | Booking engine             | Week 6                 | Seats can be held, applied for, expired and released correctly     | AC1, AC3, AC7                  |
+| M4  | Payments                   | Week 8                 | A held seat can be paid for, split to the operator, with a receipt | AC2                            |
+| M5  | Documents and tracking     | Week 10                | Documents flow from traveller to agent to operator                 | AC4, AC5, AC6                  |
+| M6  | MVP feature complete       | Week 12                | Refunds, reconciliation, notifications and support work            | AC8, AC9                       |
+| M7  | Launch readiness           | Week 14                | Security, load and end-to-end tests pass                           | AC10, AC11                     |
+| M8  | Pilot launch               | Week 16                | Production live with the pilot cohort open for booking             | MVP accepted                   |
+| M9  | Pilot close-out            | Pilot return + 90 days | Pilot cohort travelled and returned; metrics reported              | —                              |
+| M10 | Phase 2                    | To plan after M9       | P1 scope                                                           | —                              |
+| M11 | Phase 3                    | To plan after M10      | P2 scope                                                           | —                              |
 
 ---
 
@@ -42,18 +42,18 @@
 
 Business and legal items that engineering cannot settle but will be blocked by. Owner: product owner.
 
-| Item | Needed by | Source |
-|---|---|---|
-| Pilot operator named, and confirmed able to open a Paystack subaccount | Week 2 (hard), M4 at the latest | PRD Q2, TRD risk 1 |
-| Agent licensing route (NAHCON or state board) confirmed | Week 2 | PRD Q5, TRD risk 3 |
-| Product owner sign-off on PRD Section 14 assumptions (fee, hold windows, WhatsApp group, retention, refund defaults) | Week 2 | PRD 14 |
-| AWS region chosen after legal advice on NDPA data residency | Week 2 (before production provisioning) | TRD 19.2, risk 6 |
-| Pilot cohort details: month, community, capacity, minimum size, payment deadline | Week 4 (M2) | PRD Q4, Q7 |
-| Paystack fee bearer decided | Week 6 (before M4 build) | TRD 19.1 |
-| Refund four-eyes threshold set | Week 10 (before M6 build) | TRD 19.5 |
-| Operator agreement drafted, including refund recovery from operator share | Week 12 | TRD risk 2 |
-| Shariah review of service fee and refund terms booked | Week 12 | PRD Q6 |
-| Staged payments (P-08): yes or no for Phase 2 | Before M10 planning | PRD Q1 |
+| Item                                                                                                                 | Needed by                               | Source             |
+| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------ |
+| Pilot operator named, and confirmed able to open a Paystack subaccount                                               | Week 2 (hard), M4 at the latest         | PRD Q2, TRD risk 1 |
+| Agent licensing route (NAHCON or state board) confirmed                                                              | Week 2                                  | PRD Q5, TRD risk 3 |
+| Product owner sign-off on PRD Section 14 assumptions (fee, hold windows, WhatsApp group, retention, refund defaults) | Week 2                                  | PRD 14             |
+| AWS region chosen after legal advice on NDPA data residency                                                          | Week 2 (before production provisioning) | TRD 19.2, risk 6   |
+| Pilot cohort details: month, community, capacity, minimum size, payment deadline                                     | Week 4 (M2)                             | PRD Q4, Q7         |
+| Paystack fee bearer decided                                                                                          | Week 6 (before M4 build)                | TRD 19.1           |
+| Refund four-eyes threshold set                                                                                       | Week 10 (before M6 build)               | TRD 19.5           |
+| Operator agreement drafted, including refund recovery from operator share                                            | Week 12                                 | TRD risk 2         |
+| Shariah review of service fee and refund terms booked                                                                | Week 12                                 | PRD Q6             |
+| Staged payments (P-08): yes or no for Phase 2                                                                        | Before M10 planning                     | PRD Q1             |
 
 **Exit:** the first four rows are answered in writing. If the pilot operator cannot open a subaccount, the Flutterwave fallback or offline-payment route is chosen now, not in sprint 4.
 
@@ -62,6 +62,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Status (4 Dec 2026):** code complete locally; every exit criterion below that can be checked without an AWS account passes. Remaining: apply Terraform to the staging account, set the deploy variables, and confirm the Termii request format against a real account. The Termii SMS adapter moved forward from M6 because staging refuses the development SMS logger.
 
 **Scope**
+
 - Monorepo (pnpm, Turborepo), shared Zod package, lint and TypeScript presets.
 - CI on GitHub Actions: lint, type check, tests, build, and the schema lint that fails on `wallet|balance|savings|stored_value|topup`.
 - Architecture checks in CI (TRD 14.3): module boundaries with `dependency-cruiser`, no status updates outside state machines, provider SDKs only in `integrations/`, log redaction test.
@@ -77,6 +78,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Demo:** a new user signs up on staging with a phone code, completes a profile and accepts the privacy notice.
 
 **Exit criteria**
+
 - [ ] Merge to `main` deploys to staging automatically.
 - [ ] Schema lint blocks a test PR that adds a `balance` column.
 - [ ] An `UPDATE` or `DELETE` on `AuditLog` fails at the database.
@@ -90,6 +92,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Status (5 Dec 2026):** built and tested locally. All four exit criteria pass in automated tests, and the demo runs end to end in `test/catalogue.e2e.spec.ts`. Gate still open: real pilot cohort details; local development uses labelled SAMPLE seed data (`pnpm --filter @hajjly/api seed:dev`).
 
 **Scope**
+
 - Operator onboarding record (licence, contacts, status). Paystack subaccount creation can be stubbed until M4.
 - Packages with inclusions, price, service fee, terms, refund schedule and document checklist.
 - Operator proposes departures; admin creates, edits and publishes cohorts.
@@ -102,6 +105,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Demo:** admin onboards a test operator, the operator creates a package and proposes a departure, admin publishes it, and a traveller finds it by month and community and reads the full price and refund terms.
 
 **Exit criteria**
+
 - [ ] Publishing is refused if package, dates, deadlines or an active operator are missing.
 - [ ] Operators can only see and edit their own packages and cohorts.
 - [ ] Staff and operator accounts cannot sign in without MFA.
@@ -114,6 +118,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Status (5 Dec 2026):** built and tested locally. All four exit criteria pass in automated tests (`test/booking.e2e.spec.ts`): 50 parallel reservations for 3 seats give exactly 3 holds; the sweeper expires holds with Redis unreachable; one active booking per cohort; sign-up to decision end to end. Still to do outside the code: submit the WhatsApp utility templates to Meta (needs the WhatsApp Business account).
 
 **Scope**
+
 - Reserve a seat on an Open cohort with the atomic conditional update (TRD 6.1). Price, fee, refund schedule and terms version copied onto the booking.
 - Apply to a community cohort; agent approves, declines or waitlists. Approval only succeeds if a seat is free, otherwise waitlist.
 - Hold expiry: delayed BullMQ job plus 5-minute sweeper. FULL flips back to OPEN when a seat frees.
@@ -126,6 +131,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Demo:** two browsers race for the last seat and one gets "cohort full"; a held seat left unpaid expires and the seat count goes back up.
 
 **Exit criteria**
+
 - [ ] Concurrency test: 50 parallel reservations for the last 3 seats, exactly 3 succeed, `seatsTaken` never exceeds capacity. (AC7)
 - [ ] Killing Redis mid-hold still results in expiry via the sweeper. (AC3)
 - [ ] A user cannot hold two active bookings in the same cohort.
@@ -136,6 +142,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Status (5 Dec 2026):** built and tested locally against a fake Paystack server (`test/payments.e2e.spec.ts`) and real S3 on LocalStack. Passing: webhook fixtures (bad signature, duplicate, out of order, payment after expiry), 10-minute payment window, offline payment exact-amount rule, stale check with webhooks off, idempotency keys. **Pending:** split settlement on Paystack test mode with a real subaccount, which needs test keys and the pilot operator's bank details (gate).
 
 **Scope**
+
 - `PaymentProvider` interface and `PaystackProvider`.
 - Operator subaccount creation during onboarding; publishing requires a subaccount.
 - Terms acceptance, payment initialise with subaccount and flat `transaction_charge` for the service fee.
@@ -152,6 +159,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Demo:** a traveller pays with a Paystack test card; the booking turns PAID, the receipt arrives, and the Paystack dashboard shows the package price in the operator subaccount and only the service fee in Hajjly's account.
 
 **Exit criteria**
+
 - [ ] Split settlement verified on Paystack test mode with real subaccount setup. (AC2)
 - [ ] Webhook fixtures pass: bad signature, duplicate, out of order, payment after expiry.
 - [ ] Payment cannot be started with less than 10 minutes left on the hold.
@@ -166,6 +174,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Status (15 Dec 2026):** built and tested locally (`test/fulfilment.e2e.spec.ts`, 11 tests). All five exit criteria pass in tests. The pipeline was also run once against the real API and worker with S3 on LocalStack: browser-style POST and multipart upload with CORS, resume after a dropped part, worker scan through the outbox, EXIF removed. The ClamAV client was checked against a real ClamAV 1.4 (Debian image): EICAR detected, including 7 MB into a ZIP. **Pending:** the demo on a throttled connection in a real browser (the upload screens have not been clicked through yet), and staging.
 
 **Scope**
+
 - Checklist per package; presigned uploads (multipart with retry above 5 MB); completion check with SHA-256.
 - Malware scan and EXIF stripping in the worker.
 - Short-lived view URLs, audit on every view; operators see documents only for PAID bookings in their cohorts.
@@ -180,6 +189,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 **Demo:** a paid traveller uploads all documents on a throttled connection, an agent rejects one, the traveller fixes it, the agent sends the booking to the operator, and the operator downloads the manifest and marks the visa approved.
 
 **Exit criteria**
+
 - [ ] Upload resumes after a dropped connection. (AC4)
 - [ ] Agent queue shows stage, missing documents and next action for every traveller. (AC5)
 - [ ] Operator can view bookings, download the manifest and update stages for their cohort only. (AC6)
@@ -189,6 +199,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 ### M6. MVP feature complete (sprint 6, ends week 12)
 
 **Status (15 Dec 2026):** built and tested locally. Test suites: `refunds.e2e.spec.ts` (9), `notifications.e2e.spec.ts` (7), `reconciliation.e2e.spec.ts` (2), `support.e2e.spec.ts` (1), plus refund calculator and template unit tests. Every exit criterion passes in tests against a fake Paystack server:
+
 - AC8: a refund tracked to COMPLETED, and a FAILED refund alerting admin.
 - AC9: every P0 trigger, produced by the real flows.
 - A template edit is used for the next message.
@@ -198,6 +209,7 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 The notification pipeline was also run against the real API and worker (SMS and WhatsApp logged, email in MailHog, in-app).
 
 **Pending:**
+
 - Paystack test mode: refunds, refund webhooks and the listing endpoints. Field names were written from the documentation and are flagged in the code.
 - Termii delivery report format.
 - Meta template approval and WhatsApp Cloud API credentials.
@@ -205,6 +217,7 @@ The notification pipeline was also run against the real API and worker (SMS and 
 - The refund recovery clause in the operator agreement (gate).
 
 **Scope**
+
 - Refund calculator from the booking's schedule snapshot, four-eyes approval above threshold, Paystack refund call and webhook status.
 - Cohort cancellation job: 100% refunds for PAID bookings, cancel HELD bookings. Confirm and cancel at payment deadline.
 - Nightly reconciliation of transactions, refunds and settlements into `ReconciliationRun` and `ReconciliationItem`; staff view to resolve items with a note.
@@ -217,6 +230,7 @@ The notification pipeline was also run against the real API and worker (SMS and 
 **Demo:** admin cancels the test cohort; every paid traveller gets a refund that completes in Paystack test mode and is told by SMS, email and WhatsApp; the next morning reconciliation shows every payment and refund matched.
 
 **Exit criteria**
+
 - [ ] A refund can be initiated and tracked to COMPLETED, and a FAILED refund alerts admin. (AC8)
 - [ ] Every P0 trigger in PRD Section 9 sends on its channels, verified by test. (AC9)
 - [ ] Admin edits a template and the next message uses it without a deploy.
@@ -229,6 +243,7 @@ The notification pipeline was also run against the real API and worker (SMS and 
 ### M7. Launch readiness (sprint 7, ends week 14)
 
 **Status (17 Dec 2026):** local engineering deliverables built and validated:
+
 - **Terraform (`waf.tf`, `cdn.tf`, `monitoring.tf`)**: AWS WAFv2 on the ALB (Paystack webhook IP allow-list enforced in production, auth & general rate limits, AWS managed rules), CloudFront CDN with OAC for public cohort images, optional Route 53 alias, and CloudWatch alarms + SNS topic covering every TRD Section 15 alert. Validated with `terraform validate` on both `staging` and `production`.
 - **Production deploy workflow**: `.github/workflows/deploy-production.yml` for tagged `v*` releases with manual approval via the `production` GitHub environment.
 - **Worker observability**: `OpsMonitorService` checks outbox lag (>2m), BullMQ queue backlog (>50), overdue reconciliation items (>48h), and per-channel notification failure rates (>5%), plus `WEBHOOK_FAILURE` logging in `MoneyWorker` and optional `SENTRY_DSN` config. Verified in `test/observability.e2e.spec.ts`.
@@ -236,11 +251,13 @@ The notification pipeline was also run against the real API and worker (SMS and 
 - **Load test suite**: `load-tests/browse-and-reserve.js` (k6: 200 concurrent browsers + 20 reservations/sec for 2 minutes, p95 < 1.5s, zero 5xx).
 
 **Pending (requires AWS accounts / staging / external vendor):**
+
 - Apply Terraform to staging and separate production AWS accounts; verify staging-to-production credential isolation.
 - Run k6 load test and Playwright/axe-core browser E2E suite against live staging.
 - Book and complete external penetration test; test backup restore; fire each CloudWatch alert in staging; verify cross-subdomain Safari/Android Chrome cookies and WAF webhook IP block.
 
 **Scope**
+
 - Load test (200 concurrent browsers, 20 reservations per second for 2 minutes) and concurrency re-run on staging.
 - External penetration test on document access, booking IDOR and webhook spoofing; fix findings.
 - Monitoring and alerts from TRD Section 15; uptime checks; Sentry releases.
@@ -251,6 +268,7 @@ The notification pipeline was also run against the real API and worker (SMS and 
 - One automated end-to-end test per MVP acceptance criterion.
 
 **Exit criteria**
+
 - [ ] Schema and UI audit confirms no screen, field or table for savings, wallet or stored balance. (AC10)
 - [ ] Security review of document storage and access control passed; no open high or critical findings. (AC11)
 - [ ] Restore from backup tested and recorded.
@@ -263,12 +281,14 @@ The notification pipeline was also run against the real API and worker (SMS and 
 ### M8. Pilot launch (sprint 8, ends week 16)
 
 **Scope**
+
 - Pilot operator onboarded in production with live subaccount; pilot package and cohort published.
 - Live Paystack keys, production sender IDs, approved WhatsApp templates, email domain with SPF, DKIM and DMARC.
 - User acceptance testing with the product owner, one or two agents and the operator; fix findings.
 - Runbooks for hold expiry, payment after expiry, failed refunds and document deletion.
 
 **Exit criteria (MVP accepted)**
+
 - [ ] Product owner signs off AC1 to AC11 in production with a real low-value transaction refunded afterwards.
 - [ ] Licensing confirmed and operator agreement signed.
 - [ ] Shariah review of fee and refund terms completed, or its outcome logged as a launch risk the product owner accepts.
@@ -277,6 +297,7 @@ The notification pipeline was also run against the real API and worker (SMS and 
 ### M9. Pilot close-out (from launch to 90 days after the pilot returns)
 
 **Checkpoints**
+
 1. **Payment deadline:** cohort CONFIRMED (or cancelled and refunded) automatically and correctly.
 2. **14 days before departure:** complete document set for 95% or more of travellers.
 3. **Departure and return:** status jobs move the cohort to DEPARTED and COMPLETED.
@@ -287,6 +308,7 @@ The notification pipeline was also run against the real API and worker (SMS and 
 ### M10. Phase 2 (planned after M9)
 
 P1 scope, to be split into its own milestones once the pilot report is in:
+
 - Self-service cancellation with refund quote (T-12); pre-departure pack (T-13); feedback (T-14).
 - Operator updates (O-07) and settlement view (O-08).
 - Reports (A-11); waitlists and moving travellers between cohorts (A-12).
@@ -304,15 +326,15 @@ P2 scope: referrals (T-15), alumni community and events (T-16), direct operator 
 
 Every P0 requirement is owned by one milestone.
 
-| Milestone | Requirements |
-|---|---|
-| M1 | T-01, T-02, A-01 (audit) |
-| M2 | T-03, T-04, O-01, O-02, O-03, A-01 (staff MFA), A-02, A-09 |
-| M3 | T-05, T-06, A-03, P-03 |
-| M4 | T-07, P-01, P-02, P-04, P-05 |
-| M5 | T-08, T-09, T-10, O-04, O-05, O-06, A-04, A-05 |
-| M6 | T-11, A-06, A-07, A-08, A-10, P-06, P-07, P0 notifications |
-| M7 | Non-functional requirements (PRD Section 10) |
+| Milestone | Requirements                                               |
+| --------- | ---------------------------------------------------------- |
+| M1        | T-01, T-02, A-01 (audit)                                   |
+| M2        | T-03, T-04, O-01, O-02, O-03, A-01 (staff MFA), A-02, A-09 |
+| M3        | T-05, T-06, A-03, P-03                                     |
+| M4        | T-07, P-01, P-02, P-04, P-05                               |
+| M5        | T-08, T-09, T-10, O-04, O-05, O-06, A-04, A-05             |
+| M6        | T-11, A-06, A-07, A-08, A-10, P-06, P-07, P0 notifications |
+| M7        | Non-functional requirements (PRD Section 10)               |
 
 ## 5. Schedule risk
 
@@ -329,8 +351,7 @@ Added 17 December 2026 after completing the Email+Password/Google SSO auth refac
 |---|---|---|---|
 | **S1** | Architecture & Contracts | Complete | Zero-downtime migration lint (`pnpm check:migrations`), expired token/idempotency housekeeping job, deterministic OpenAPI 3.1.0 spec (`docs/openapi.json` + `pnpm check:openapi`), outbox/BullMQ DLQ inspection & replay CLI (`pnpm --filter @hajjly/api outbox:dlq`), and TRD v1.8 / Architecture v1.1 / README doc sync (all done) |
 | **S2** | Security & Compliance (ASVS L2 + NDPA) | Mostly complete (local) | Local Google JWKS RS256 verification, 5-attempt login lockout, change password, active sessions list & revoke-all, NDPA `GET /me/export` DSAR download, automatic staff/operator invite set-password emails, static route-policy guardrails (`route-policy.spec.ts`), live 5-role RBAC matrix & cross-tenant IDOR E2E suite (`rbac-idor.e2e.spec.ts`) (done); external pen test (pending staging) |
-| **S3** | Engineering & Resilience | Mostly complete (local) | Styled Next.js `error.tsx` & `not-found.tsx` boundaries, `x-request-id` propagation across transactional outbox & BullMQ worker consumer, provider `CircuitBreaker` wired into Paystack & Termii (`circuit-breaker.spec.ts`), PII-scrubbed Sentry envelope reporting across API/worker/web (`error-reporter.spec.ts`) (done); staging `EXPLAIN ANALYZE` DB index audit (next) |
-| **S4** | QA, Browser E2E & Accessibility | In progress | Playwright desktop + mobile E2E suite (`apps/web/e2e/`) with `@axe-core/playwright` WCAG 2.1 AA CI gate covering all public pages, `/auth`, and all 4 role portals (`web-e2e` job in `ci.yml`) (done); k6 staging load & chaos drills (pending staging) |
-| **S5** | UI/UX Unification & i18n | Mostly complete | Unified `@hajjly/ui` primitives (`Card`, `Button`, `Field`, `Notice`), shared console `PageHeader`/`Table`/`StatusBadge`, all `/staff/*` & `/operator/*` detail views, and traveller detail views (`/bookings/[id]`, `/documents`, `/pay`, `/support`, `/notifications`) to the emerald design system (done); i18n locale scaffolding (next) |
-| **S6** | Cloud Operations, SRE & Go-Live | In progress | 6 production incident runbooks written in `docs/runbooks/` covering all TRD Section 15 alarms, ClamAV, failed refunds, secret rotation, and RDS PITR (done); Staging & Production AWS Terraform apply, live provider verification, PITR restore drill, CloudWatch alarm fire-drill, Pilot UAT (next) |
-
+| **S3** | Engineering & Resilience               | Mostly complete (local) | Styled Next.js `error.tsx` & `not-found.tsx` boundaries, `x-request-id` propagation across transactional outbox & BullMQ worker consumer, provider `CircuitBreaker` wired into Paystack & Termii (`circuit-breaker.spec.ts`), PII-scrubbed Sentry envelope reporting across API/worker/web (`error-reporter.spec.ts`) (done); staging `EXPLAIN ANALYZE` DB index audit (next)                     |
+| **S4** | QA, Browser E2E & Accessibility        | In progress             | Playwright desktop + mobile E2E suite (`apps/web/e2e/`) with `@axe-core/playwright` WCAG 2.1 AA CI gate covering all public pages, `/auth`, and all 4 role portals (`web-e2e` job in `ci.yml`) (done); k6 staging load & chaos drills (pending staging)                                                                                                                                           |
+| **S5** | UI/UX Unification & i18n               | Mostly complete         | Unified `@hajjly/ui` primitives (`Card`, `Button`, `Field`, `Notice`), shared console `PageHeader`/`Table`/`StatusBadge`, all `/staff/*` & `/operator/*` detail views, and traveller detail views (`/bookings/[id]`, `/documents`, `/pay`, `/support`, `/notifications`) to the emerald design system (done); i18n locale scaffolding (next)                                                      |
+| **S6** | Cloud Operations, SRE & Go-Live        | In progress             | 6 production incident runbooks written in `docs/runbooks/` covering all TRD Section 15 alarms, ClamAV, failed refunds, secret rotation, and RDS PITR (done); Staging & Production AWS Terraform apply, live provider verification, PITR restore drill, CloudWatch alarm fire-drill, Pilot UAT (next)                                                                                              |
