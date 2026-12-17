@@ -4,7 +4,7 @@ import type { BookingView } from '@hajjly/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { meQueryKey, useMe } from '@/lib/session';
 import { NoticeBell } from './notice-bell';
@@ -103,6 +103,12 @@ export function TravellerShell({ children }: { children: ReactNode }) {
   const isPortal = isTravellerPortalRoute(pathname);
   const isTraveller = me.data?.role === 'TRAVELLER';
 
+  useEffect(() => {
+    if (isPortal && !me.isLoading && me.data === null) {
+      router.replace(`/auth?next=${encodeURIComponent(pathname)}`);
+    }
+  }, [isPortal, me.isLoading, me.data, pathname, router]);
+
   const bookings = useQuery({
     queryKey: ['bookings'],
     queryFn: () => api<BookingView[]>('/bookings'),
@@ -110,6 +116,15 @@ export function TravellerShell({ children }: { children: ReactNode }) {
   });
 
   if (!isPortal) return <>{children}</>;
+
+  // Avoid flashing the portal shell/dashboard before session check or redirect to /auth completes.
+  if (me.isLoading || !me.data) {
+    return (
+      <div className="mx-auto flex min-h-[60vh] max-w-md items-center justify-center px-5 text-sm text-[#5c7267]" aria-busy>
+        {me.isLoading ? 'Checking your session…' : 'Redirecting to sign in…'}
+      </div>
+    );
+  }
 
   const active =
     bookings.data?.find((b) => b.status === 'PAID' || b.status === 'HELD' || b.status === 'PENDING_APPROVAL') ??

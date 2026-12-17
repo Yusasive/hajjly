@@ -82,7 +82,7 @@ export default function TravellerDashboardPage() {
     ? `conic-gradient(#11745a 0 ${approvedDeg}deg, #e7b354 ${approvedDeg}deg ${reviewEndDeg}deg, #cd654d ${reviewEndDeg}deg ${fixEndDeg}deg, #e9ede7 ${fixEndDeg}deg 360deg)`
     : '#e9ede7';
 
-  if (me.isLoading || bookings.isLoading) {
+  if (me.isLoading || !me.data || bookings.isLoading) {
     return (
       <div className="tp-dash">
         <p className="tp-mut" aria-busy>
