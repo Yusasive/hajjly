@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import type { ApiErrorBody, ErrorCode } from '@hajjly/shared';
 import type { Response } from 'express';
 import { ZodError } from 'zod';
+import { captureServerException } from '../observability/error-reporter';
 
 const body = (code: ErrorCode, message: string, details: Record<string, unknown> = {}): ApiErrorBody => ({
   error: { code, message, details },
@@ -26,7 +27,10 @@ export class ErrorFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const res = host.switchToHttp().getResponse<Response>();
     const [status, payload] = this.map(exception);
-    if (status >= 500) this.logger.error(exception);
+    if (status >= 500) {
+      this.logger.error(exception);
+      captureServerException(exception, { tags: { component: 'http' } });
+    }
     res.status(status).json(payload);
   }
 

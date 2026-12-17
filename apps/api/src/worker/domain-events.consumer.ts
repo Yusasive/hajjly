@@ -1,6 +1,8 @@
 import { Inject, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { Job, Worker } from 'bullmq';
 import { APP_CONFIG, AppConfig } from '../platform/config/config';
+import { requestContext } from '../platform/context/request-context';
+import { captureServerException } from '../platform/observability/error-reporter';
 import { DomainEventHandlers } from '../platform/outbox/domain-event-handlers';
 import type { PublishedEvent } from '../platform/outbox/outbox.service';
 import { bullConnection, QUEUES } from '../platform/queues/queues';
@@ -33,8 +35,16 @@ export class DomainEventsConsumer implements OnApplicationBootstrap, OnApplicati
 
   /** Public for tests. */
   async handle(event: PublishedEvent): Promise<void> {
-    const handlers = this.handlers.for(event.eventType);
-    this.logger.debug({ eventId: event.eventId, eventType: event.eventType, handlers: handlers.length }, 'Domain event received');
-    for (const handler of handlers) await handler(event);
+    const requestId = event.requestId ?? (typeof event.payload?._requestId === 'string' ? event.payload._requestId : `outbox-${event.eventId}`);
+    await requestContext.run({ requestId }, async () => {
+      const handlers = this.handlers.for(event.eventType);
+      this.logger.debug({ requestId, eventId: event.eventId, eventType: event.eventType, handlers: handlers.length }, 'Domain event received');
+      try {
+        for (const handler of handlers) await handler(event);
+      } catch (err) {
+        captureServerException(err, { tags: { component: 'worker', event_type: event.eventType } });
+        throw err;
+      }
+    });
   }
 }

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { requestContext } from '../context/request-context';
 import type { Tx } from '../prisma/prisma.service';
 
 export interface DomainEvent {
@@ -15,6 +16,8 @@ export interface PublishedEvent extends DomainEvent {
   /** Outbox row ID. Consumers use it to skip events they have already handled. */
   eventId: string;
   occurredAt: string;
+  /** Originating HTTP x-request-id propagated for cross-process correlation. */
+  requestId?: string;
 }
 
 /**
@@ -24,12 +27,14 @@ export interface PublishedEvent extends DomainEvent {
 @Injectable()
 export class OutboxService {
   async write(tx: Tx, event: DomainEvent): Promise<void> {
+    const reqId = requestContext.get().requestId;
+    const payload = reqId && !('_requestId' in event.payload) ? { ...event.payload, _requestId: reqId } : event.payload;
     await tx.outboxEvent.create({
       data: {
         eventType: event.eventType,
         aggregateType: event.aggregateType,
         aggregateId: event.aggregateId,
-        payload: JSON.parse(JSON.stringify(event.payload, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))) as Prisma.InputJsonValue,
+        payload: JSON.parse(JSON.stringify(payload, (_k, v) => (typeof v === 'bigint' ? v.toString() : v))) as Prisma.InputJsonValue,
       },
     });
   }

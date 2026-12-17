@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { CircuitBreaker, CircuitOpenError } from '../resilience/circuit-breaker';
 import type { Bank, InitialiseInput, PaymentProvider, ProviderPaymentStatus, ProviderRefund, ProviderRefundStatus, ProviderSettlement, ProviderTransaction, VerifiedPayment, WebhookEvent } from './payment.provider';
 import { ProviderError } from './payment.provider';
 
@@ -15,6 +16,12 @@ interface PaystackEnvelope<T> {
  */
 export class PaystackProvider implements PaymentProvider {
   readonly name = 'paystack' as const;
+  private readonly breaker = new CircuitBreaker({
+    name: 'paystack',
+    failureThreshold: 5,
+    cooldownMs: 30_000,
+    isTransientError: (err) => !(err instanceof ProviderError && err.status !== undefined && err.status >= 400 && err.status < 500),
+  });
 
   constructor(
     private readonly secretKey: string,
@@ -160,20 +167,27 @@ export class PaystackProvider implements PaymentProvider {
   }
 
   private async call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
-    let res: Response;
     try {
-      res = await this.fetchImpl(`${this.baseUrl.replace(/\/$/, '')}${path}`, {
-        method,
-        headers: { authorization: `Bearer ${this.secretKey}`, 'content-type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(15_000),
+      return await this.breaker.execute(async () => {
+        let res: Response;
+        try {
+          res = await this.fetchImpl(`${this.baseUrl.replace(/\/$/, '')}${path}`, {
+            method,
+            headers: { authorization: `Bearer ${this.secretKey}`, 'content-type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
+            signal: AbortSignal.timeout(15_000),
+          });
+        } catch (err) {
+          throw new ProviderError(`Paystack unreachable: ${(err as Error).name}`);
+        }
+        const json = (await res.json().catch(() => null)) as PaystackEnvelope<T> | null;
+        if (!res.ok || !json?.status) throw new ProviderError(`Paystack ${method} ${path.split('?')[0]} failed: ${json?.message ?? res.statusText}`, res.status);
+        return json.data;
       });
     } catch (err) {
-      throw new ProviderError(`Paystack unreachable: ${(err as Error).name}`);
+      if (err instanceof CircuitOpenError) throw new ProviderError(err.message, 503);
+      throw err;
     }
-    const json = (await res.json().catch(() => null)) as PaystackEnvelope<T> | null;
-    if (!res.ok || !json?.status) throw new ProviderError(`Paystack ${method} ${path.split('?')[0]} failed: ${json?.message ?? res.statusText}`, res.status);
-    return json.data;
   }
 }
 

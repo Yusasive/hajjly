@@ -84,6 +84,7 @@ export class OutboxRelay implements OnApplicationBootstrap, OnApplicationShutdow
 
         const published: bigint[] = [];
         for (const row of rows) {
+          const requestId = typeof row.payload?._requestId === 'string' ? row.payload._requestId : undefined;
           const event: PublishedEvent = {
             eventId: row.id.toString(),
             eventType: row.eventType,
@@ -91,6 +92,7 @@ export class OutboxRelay implements OnApplicationBootstrap, OnApplicationShutdow
             aggregateId: row.aggregateId,
             payload: row.payload,
             occurredAt: row.createdAt.toISOString(),
+            ...(requestId ? { requestId } : {}),
           };
           try {
             await this.queue.add(row.eventType, event, { jobId: `outbox-${event.eventId}` });
