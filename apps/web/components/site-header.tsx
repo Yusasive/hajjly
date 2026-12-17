@@ -35,6 +35,8 @@ export function SiteHeader() {
 
   if (
     isTravellerPortalRoute(pathname) ||
+    pathname === '/auth' ||
+    pathname.startsWith('/auth/') ||
     pathname === '/operator' ||
     pathname.startsWith('/operator/') ||
     pathname === '/staff' ||
