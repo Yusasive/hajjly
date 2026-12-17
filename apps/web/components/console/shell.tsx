@@ -46,10 +46,10 @@ export function ConsoleShell({ roles, title, nav, children }: { roles: Role[]; t
 
 export function PageHeader({ title, subtitle, action }: { title: string; subtitle?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 className="text-2xl font-semibold sm:text-3xl">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-ink/60">{subtitle}</p>}
+        <h1 className="font-sans text-2xl font-bold tracking-tight text-[#153a30] sm:text-[30px]">{title}</h1>
+        {subtitle && <p className="mt-1 text-sm text-[#60736f]">{subtitle}</p>}
       </div>
       {action}
     </div>
@@ -58,16 +58,16 @@ export function PageHeader({ title, subtitle, action }: { title: string; subtitl
 
 export function Table({ head, children, empty }: { head: string[]; children: ReactNode; empty?: boolean }) {
   return (
-    <div className="overflow-x-auto rounded-2xl border border-ink/10 bg-white">
-      <table className="w-full text-left text-sm">
-        <thead className="border-b border-ink/10 bg-sand-50 text-xs uppercase tracking-wider text-ink/60">
-          <tr>{head.map((h) => <th key={h} className="px-4 py-3 font-semibold">{h}</th>)}</tr>
+    <div className="overflow-x-auto rounded-[15px] border border-[#dfe8e4] bg-white shadow-[0_2px_6px_rgba(17,62,46,0.03)]">
+      <table className="w-full text-left text-[13px]">
+        <thead className="border-b border-[#ecf0ed] bg-[#f5f8f7] text-xs font-semibold text-[#536962]">
+          <tr>{head.map((h) => <th key={h} className="px-4 py-3.5 font-semibold whitespace-nowrap">{h}</th>)}</tr>
         </thead>
-        <tbody className="divide-y divide-ink/10">{children}</tbody>
+        <tbody className="divide-y divide-[#ecf0ed]">{children}</tbody>
       </table>
-      {empty && <p className="p-6 text-center text-ink/60">Nothing here yet.</p>}
+      {empty && <p className="p-6 text-center text-sm text-[#60736f]">Nothing here yet.</p>}
     </div>
   );
 }
 
-export const linkButton = 'inline-flex min-h-11 items-center rounded-xl bg-pine px-4 text-sm font-medium text-sand-50 hover:bg-pine-700';
+export const linkButton = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[#07644e] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#034b3a]';
