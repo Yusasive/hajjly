@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import './portal.css';
+@import './operator.css';
 @source '../../../packages/ui/src';
 
 /* Calm, editorial, trustworthy palette aligned with Hajjly_Landing_Page.html. */

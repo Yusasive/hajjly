@@ -33,7 +33,15 @@ export function SiteHeader() {
   const isMarketing = PUBLIC_MARKETING_ROUTES.has(pathname);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  if (isTravellerPortalRoute(pathname)) return null;
+  if (
+    isTravellerPortalRoute(pathname) ||
+    pathname === '/operator' ||
+    pathname.startsWith('/operator/') ||
+    pathname === '/staff' ||
+    pathname.startsWith('/staff/')
+  ) {
+    return null;
+  }
 
   if (isMarketing) {
     return (

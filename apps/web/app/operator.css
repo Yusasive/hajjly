@@ -1,0 +1,377 @@
+/* Operator Workspace styles ported from Hajjly_Operator.html, scoped under .op */
+.op {
+  --op-line: #dfe8e4;
+  --op-green: #07644e;
+  --op-muted: #60736f;
+  color: #18352f;
+  font-size: 14px;
+  line-height: 1.5;
+  min-height: 100dvh;
+  background: #f8fbf9;
+}
+
+.op svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+.op h1,
+.op h2 {
+  font-family: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: #153a30;
+}
+
+.op h1 {
+  font-size: 30px;
+  line-height: 1.2;
+}
+
+.op h2 {
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.op-side {
+  width: 222px;
+  position: fixed;
+  inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 15px 18px;
+  background: #fff;
+  border-right: 1px solid var(--op-line);
+  overflow-y: auto;
+  z-index: 30;
+}
+
+.op-side-brand {
+  margin: 0 12px 28px;
+}
+
+.op-side-label {
+  display: block;
+  margin: 20px 14px 9px;
+  text-transform: uppercase;
+  letter-spacing: 1.4px;
+  color: #71837e;
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.op-navlink {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border-radius: 8px;
+  color: #49605a;
+  font-weight: 500;
+  margin: 2px 0;
+  width: 100%;
+  text-align: left;
+  transition: background 0.15s, color 0.15s;
+}
+
+.op-navlink:hover,
+.op-navlink.op-on {
+  background: #e1f3eb;
+  color: #075c46;
+  font-weight: 700;
+}
+
+.op-side-bottom {
+  margin-top: auto;
+  padding-top: 22px;
+  border-top: 1px solid #edf2ef;
+}
+
+.op-base {
+  margin-left: 222px;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.op-top {
+  background: #fff;
+  padding: 15px 3%;
+  border-bottom: 1px solid var(--op-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.op-work {
+  width: 100%;
+  padding: 30px 3% 60px;
+  max-width: 1550px;
+  margin: 0 auto;
+}
+
+.op-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.op-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.op-card {
+  min-width: 0;
+  background: #fff;
+  border: 1px solid var(--op-line);
+  border-radius: 15px;
+  padding: 20px;
+  box-shadow: 0 2px 6px #113e2e05;
+  overflow-wrap: anywhere;
+}
+
+.op-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 22px 0;
+}
+
+.op-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(290px, 1fr);
+  gap: 16px;
+  margin: 22px 0;
+}
+
+.op-num {
+  font-size: clamp(24px, 2.2vw, 35px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  color: #153a30;
+  margin: 10px 0 3px;
+}
+
+.op-mut {
+  color: var(--op-muted);
+  font-size: 13px;
+  margin-top: 4px;
+}
+
+.op-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-weight: 600;
+  background: #e4f4ec;
+  color: #096348;
+  white-space: nowrap;
+}
+
+.op-badge-gold {
+  background: #fff1d9;
+  color: #88500b;
+}
+
+.op-circle {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  background: #e7f4ee;
+  border-radius: 10px;
+  color: #08634d;
+  font-weight: 700;
+  flex: none;
+}
+
+.op-person {
+  border-radius: 50%;
+  font-size: 12px;
+}
+
+.op-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--op-green);
+  color: #fff;
+  border: 1px solid var(--op-green);
+  border-radius: 8px;
+  padding: 10px 15px;
+  font-weight: 600;
+  font-size: 14px;
+  transition: background 0.15s;
+}
+
+.op-primary:hover {
+  background: #034b3a;
+}
+
+.op-bare {
+  color: var(--op-green);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.op-bare:hover {
+  text-decoration: underline;
+}
+
+.op-select {
+  background: #fff;
+  border: 1px solid #d5e1db;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 14px;
+  color: #18352f;
+}
+
+.op-scroll {
+  overflow-x: auto;
+  margin: 17px -20px -10px;
+}
+
+.op-table {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.op-table th {
+  font-weight: 600;
+  color: #536962;
+  background: #f5f8f7;
+}
+
+.op-table td,
+.op-table th {
+  padding: 13px 18px;
+  border-bottom: 1px solid #ecf0ed;
+}
+
+.op-table tr:last-child td {
+  border-bottom: none;
+}
+
+.op-task {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 16px 0;
+  border-bottom: 1px solid #edf2ee;
+}
+
+.op-task:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.op-track {
+  width: 96px;
+  height: 6px;
+  background: #e7efea;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-top: 5px;
+}
+
+.op-track span {
+  height: 100%;
+  display: block;
+  background: #168460;
+}
+
+.op-spark {
+  width: 100%;
+  height: auto;
+  stroke: none;
+  margin-top: 10px;
+}
+
+.op-menu-btn {
+  display: none;
+  padding: 7px;
+  border-radius: 8px;
+  border: 1px solid var(--op-line);
+  background: #fff;
+  color: #153a30;
+}
+
+.op-shade {
+  position: fixed;
+  inset: 0;
+  background: rgba(16, 44, 40, 0.5);
+  z-index: 25;
+}
+
+@media (max-width: 1060px) {
+  .op-metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+  .op-split {
+    grid-template-columns: 1fr;
+  }
+  .op-side {
+    display: none;
+  }
+  .op-side.op-open {
+    display: flex;
+  }
+  .op-base {
+    margin-left: 0;
+  }
+  .op-menu-btn {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 650px) {
+  .op-hide {
+    display: none;
+  }
+  .op-card {
+    padding: 14px;
+  }
+  .op-scroll {
+    margin-inline: -14px;
+  }
+  .op-metrics {
+    gap: 10px;
+  }
+  .op-work {
+    padding: 20px 14px;
+  }
+  .op h1 {
+    font-size: 25px;
+  }
+  .op-num {
+    font-size: 24px;
+  }
+}
