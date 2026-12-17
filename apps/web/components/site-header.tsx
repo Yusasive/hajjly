@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { NoticeBell } from './notice-bell';
+import { isTravellerPortalRoute } from './traveller-shell';
 
 const PUBLIC_MARKETING_ROUTES = new Set(['/', '/how-it-works', '/why-hajjly', '/faq']);
 
@@ -31,6 +32,8 @@ export function SiteHeader() {
   const pathname = usePathname();
   const isMarketing = PUBLIC_MARKETING_ROUTES.has(pathname);
   const [menuOpen, setMenuOpen] = useState(false);
+
+  if (isTravellerPortalRoute(pathname)) return null;
 
   if (isMarketing) {
     return (

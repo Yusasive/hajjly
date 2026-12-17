@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import type { ReactNode } from 'react';
 import './globals.css';
 import { SiteHeader } from '@/components/site-header';
+import { TravellerShell } from '@/components/traveller-shell';
 import { Providers } from './providers';
 
 const dmSans = localFont({
@@ -39,7 +40,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         </a>
         <Providers>
           <SiteHeader />
-          <main id="main-content">{children}</main>
+          <main id="main-content">
+            <TravellerShell>{children}</TravellerShell>
+          </main>
         </Providers>
       </body>
     </html>

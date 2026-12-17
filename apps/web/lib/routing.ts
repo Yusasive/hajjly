@@ -11,5 +11,5 @@ export function homeFor(user: MeResponse, needsOnboarding = false, next?: string
   if (user.role === 'AGENT' || user.role === 'ADMIN') return '/staff/cohorts';
   const target = safeNext(next);
   if (needsOnboarding) return target ? `/onboarding?next=${encodeURIComponent(target)}` : '/onboarding';
-  return target ?? '/account';
+  return target ?? '/bookings';
 }
