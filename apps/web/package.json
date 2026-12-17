@@ -13,7 +13,7 @@
     "@hajjly/shared": "workspace:*",
     "@hajjly/ui": "workspace:*",
     "@tanstack/react-query": "^5.108.4",
-    "next": "~15.5.29",
+    "next": "~16.5.1",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
