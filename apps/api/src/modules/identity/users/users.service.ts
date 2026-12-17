@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { Prisma, type User } from '@prisma/client';
+import { Prisma, type Role, type User } from '@prisma/client';
 import { CONSENT_VERSIONS, type ConsentType, type MeResponse, type OtpChannel, type RecordConsent } from '@hajjly/shared';
 import type { z } from 'zod';
 import type { updateProfileSchema } from '@hajjly/shared';
@@ -107,6 +107,28 @@ export class UsersService {
     return this.getMe(userId);
   }
 
+  // ------------------------------------------------------------ Notifications (Engagement context)
+
+  /** Who a message can reach, and on which channels they allow (PRD 9). */
+  async contacts(ids: string[]): Promise<Contact[]> {
+    if (!ids.length) return [];
+    return this.prisma.user.findMany({
+      where: { id: { in: [...new Set(ids)] } },
+      select: { id: true, firstName: true, lastName: true, email: true, phone: true, role: true, status: true, operatorId: true, notificationChannels: true },
+    });
+  }
+
+  /** Active users of a role (e.g. admins for refund alerts) or of an operator. */
+  async activeUserIds(filter: { role?: Role; operatorId?: string }): Promise<string[]> {
+    const rows = await this.prisma.user.findMany({ where: { status: 'ACTIVE', ...(filter.role ? { role: filter.role } : {}), ...(filter.operatorId ? { operatorId: filter.operatorId } : {}) }, select: { id: true } });
+    return rows.map((r) => r.id);
+  }
+
+  async setNotificationChannels(userId: string, channels: string[]): Promise<string[]> {
+    const u = await this.prisma.user.update({ where: { id: userId }, data: { notificationChannels: [...new Set(channels)] }, select: { notificationChannels: true } });
+    return u.notificationChannels;
+  }
+
   /** True when the user's latest answer for this consent is "granted" at the current version. */
   async hasCurrentConsent(userId: string, type: ConsentType): Promise<boolean> {
     const latest = await this.prisma.consent.findFirst({ where: { userId, type }, orderBy: { createdAt: 'desc' } });
@@ -125,4 +147,16 @@ export class UsersService {
     });
     return this.getMe(userId);
   }
+}
+
+export interface Contact {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  email: string | null;
+  phone: string | null;
+  role: Role;
+  status: string;
+  operatorId: string | null;
+  notificationChannels: string[];
 }

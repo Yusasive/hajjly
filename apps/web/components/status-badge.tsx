@@ -33,9 +33,19 @@ const tones: Record<string, string> = {
   READY_TO_TRAVEL: 'bg-pine text-sand-50',
   VISA_REFUSED: 'bg-clay/10 text-clay',
   REJECTED: 'bg-clay/10 text-clay',
+  // Refunds (TRD 7.6)
+  REQUESTED: 'bg-sand-200 text-ink/80',
+  PROCESSING: 'bg-gold/15 text-[#7a5d22]',
+  FAILED: 'bg-clay/10 text-clay',
+  ESSENTIAL: 'bg-gold/15 text-[#7a5d22]',
+  // Support
+  PENDING_TRAVELLER: 'bg-pine/10 text-pine',
+  REPLIED: 'bg-pine/10 text-pine',
+  RESOLVED: 'bg-ink/10 text-ink/70',
+  RUNNING: 'bg-sand-200 text-ink/80',
 };
 
-const words: Record<string, string> = { NEEDS_FIXING: 'Needs fixing', UNDER_REVIEW: 'Under review', SENT_TO_OPERATOR: 'With operator', VISA_PROCESSING: 'Visa in progress', VISA_APPROVED: 'Visa approved', READY_TO_TRAVEL: 'Ready to travel', VISA_REFUSED: 'Visa refused' };
+const words: Record<string, string> = { PENDING_TRAVELLER: 'Waiting on traveller', REPLIED: 'Hajjly replied', REQUESTED: 'Being reviewed', PROCESSING: 'Processing', NEEDS_FIXING: 'Needs fixing', UNDER_REVIEW: 'Under review', SENT_TO_OPERATOR: 'With operator', VISA_PROCESSING: 'Visa in progress', VISA_APPROVED: 'Visa approved', READY_TO_TRAVEL: 'Ready to travel', VISA_REFUSED: 'Visa refused' };
 
 export function StatusBadge({ status }: { status: string }) {
   return <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold tracking-wide', tones[status] ?? 'bg-sand-200')}>{words[status] ?? status.replaceAll('_', ' ')}</span>;

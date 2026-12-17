@@ -167,15 +167,46 @@ export class CohortsService {
     return this.getAdmin({ kind: 'STAFF' }, id);
   }
 
-  /** M2 cancels drafts only. Cancelling a published cohort triggers refunds, which arrive in M6. */
-  async cancel(id: string, reason: string): Promise<CohortAdminView> {
-    const cohort = await this.prisma.cohort.findUnique({ where: { id } });
-    if (!cohort) throw ApiError.notFound('Cohort not found.');
-    if (cohort.status !== 'DRAFT') {
-      throw new ApiError('CONFLICT', 'Published cohorts are cancelled through the refund process (available from M6).', HttpStatus.CONFLICT);
-    }
-    await this.prisma.$transaction((tx) => this.states.transition(tx, id, 'CANCELLED', { reason }));
+  /**
+   * A-07, TRD 5.2. Cancelling a published cohort emits cohort.cancelled; the
+   * worker then cancels every booking and creates a 100% refund for each paid one.
+   */
+  async cancel(id: string, reason: string, actorId: string): Promise<CohortAdminView> {
+    await this.prisma.$transaction((tx) => this.states.transition(tx, id, 'CANCELLED', { reason, actorId }));
     return this.getAdmin({ kind: 'STAFF' }, id);
+  }
+
+  /** TRD 5.2: admin confirms once enough travellers have paid. */
+  async confirm(id: string, actorId: string): Promise<CohortAdminView> {
+    await this.prisma.$transaction((tx) => this.states.transition(tx, id, 'CONFIRMED', { reason: 'Confirmed by admin', actorId }));
+    return this.getAdmin({ kind: 'STAFF' }, id);
+  }
+
+  /**
+   * TRD 5.2 automatic moves, run by the worker:
+   * at the payment deadline, CONFIRMED if the minimum paid, otherwise CANCELLED;
+   * CONFIRMED to DEPARTED on the departure date; DEPARTED to COMPLETED after the return date.
+   */
+  async runLifecycle(now = new Date()): Promise<{ confirmed: number; cancelled: number; departed: number; completed: number }> {
+    const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const due = await this.prisma.cohort.findMany({ where: { status: { in: ['OPEN', 'FULL'] }, paymentDeadline: { lte: now } }, select: { id: true, seatsPaid: true, minimumSize: true } });
+    const result = { confirmed: 0, cancelled: 0, departed: 0, completed: 0 };
+    for (const c of due) {
+      const enough = c.seatsPaid >= c.minimumSize;
+      await this.prisma.$transaction((tx) =>
+        this.states.transition(tx, c.id, enough ? 'CONFIRMED' : 'CANCELLED', { reason: enough ? 'Payment deadline passed with the minimum paid' : 'MINIMUM_NOT_REACHED', actorId: null }),
+      );
+      result[enough ? 'confirmed' : 'cancelled']++;
+    }
+    for (const c of await this.prisma.cohort.findMany({ where: { status: 'CONFIRMED', departureDate: { lte: today } }, select: { id: true } })) {
+      await this.prisma.$transaction((tx) => this.states.transition(tx, c.id, 'DEPARTED', { reason: 'Departure date', actorId: null }));
+      result.departed++;
+    }
+    for (const c of await this.prisma.cohort.findMany({ where: { status: 'DEPARTED', returnDate: { lt: today } }, select: { id: true } })) {
+      await this.prisma.$transaction((tx) => this.states.transition(tx, c.id, 'COMPLETED', { reason: 'Return date passed', actorId: null }));
+      result.completed++;
+    }
+    return result;
   }
 
   // ------------------------------------------------------------ Public (T-03, T-04)

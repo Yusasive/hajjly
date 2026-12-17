@@ -24,6 +24,16 @@ const schema = z
     TERMII_API_KEY: blankIsUnset(z.string()),
     TERMII_BASE_URL: blankIsUnset(z.string().url()),
     TERMII_SENDER_ID: z.string().max(11).default('Hajjly'),
+    /** Termii delivery report signature secret (TRD 11.2). Without it, /webhooks/termii answers 401. */
+    TERMII_WEBHOOK_SECRET: blankIsUnset(z.string().min(8)),
+    /** TRD 11.2. "off" until Meta approves the templates; "log" is development only. */
+    WHATSAPP_PROVIDER: z.enum(['off', 'log', 'cloud']).default('off'),
+    WHATSAPP_TOKEN: blankIsUnset(z.string()),
+    WHATSAPP_PHONE_NUMBER_ID: blankIsUnset(z.string()),
+    WHATSAPP_APP_SECRET: blankIsUnset(z.string()),
+    WHATSAPP_VERIFY_TOKEN: blankIsUnset(z.string().min(8)),
+    WHATSAPP_API_VERSION: z.string().default('v21.0'),
+    WHATSAPP_LANGUAGE: z.string().default('en'),
     /** Paystack secret key (sk_test_… or sk_live_…). Without it, payment endpoints answer 503. */
     PAYSTACK_SECRET_KEY: blankIsUnset(z.string().regex(/^sk_(test|live)_\w+$/)),
     PAYSTACK_BASE_URL: z.string().url().default('https://api.paystack.co'),
@@ -34,6 +44,11 @@ const schema = z
     S3_ENDPOINT: blankIsUnset(z.string().url()),
     RECEIPTS_BUCKET: z.string().default('hajjly-local-receipts'),
     DOCUMENTS_BUCKET: z.string().default('hajjly-local-documents'),
+    /**
+     * TRD 7.6 four-eyes rule: refunds above this many kobo need a second admin.
+     * Default 0 means every refund does, until the business sets the threshold (M6 gate).
+     */
+    REFUND_APPROVAL_THRESHOLD_MINOR: z.string().regex(/^\d{1,15}$/).default('0').transform((v) => BigInt(v)),
     /** TRD 8.1 step 6. "none" skips the scan and is refused outside development and test. */
     MALWARE_SCANNER: z.enum(['none', 'clamav']).default('none'),
     CLAMAV_HOST: z.string().default('localhost'),
@@ -52,6 +67,12 @@ const schema = z
     }
     if (env.NODE_ENV === 'production' && env.PAYSTACK_SECRET_KEY?.startsWith('sk_test_')) {
       ctx.addIssue({ code: 'custom', path: ['PAYSTACK_SECRET_KEY'], message: 'production must use a live key' });
+    }
+    if (live && env.WHATSAPP_PROVIDER === 'log') {
+      ctx.addIssue({ code: 'custom', path: ['WHATSAPP_PROVIDER'], message: 'log provider is not allowed outside development and test (use off or cloud)' });
+    }
+    if (env.WHATSAPP_PROVIDER === 'cloud' && (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_NUMBER_ID || !env.WHATSAPP_APP_SECRET)) {
+      ctx.addIssue({ code: 'custom', path: ['WHATSAPP_TOKEN'], message: 'WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_APP_SECRET are required when WHATSAPP_PROVIDER=cloud' });
     }
     if (live && env.MALWARE_SCANNER === 'none') {
       ctx.addIssue({ code: 'custom', path: ['MALWARE_SCANNER'], message: 'documents must be scanned in staging and production (clamav)' });

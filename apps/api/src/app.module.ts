@@ -7,6 +7,7 @@ import { HealthController } from './health/health.controller';
 import { IntegrationsModule } from './integrations/integrations.module';
 import { BookingModule } from './modules/booking';
 import { CatalogueModule } from './modules/catalogue';
+import { EngagementModule } from './modules/engagement';
 import { FulfilmentModule } from './modules/fulfilment';
 import { MoneyModule } from './modules/money';
 import { AuthGuard, CsrfGuard, IdentityModule, RolesGuard } from './modules/identity';
@@ -32,6 +33,7 @@ import { REDIS } from './platform/redis/redis.module';
     BookingModule,
     MoneyModule,
     FulfilmentModule,
+    EngagementModule,
   ],
   controllers: [HealthController],
   providers: [

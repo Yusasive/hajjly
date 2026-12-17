@@ -14,4 +14,11 @@ export class UnconfiguredPaymentProvider implements PaymentProvider {
   listBanks(): never { throw off(); }
   resolveAccount(): never { throw off(); }
   createSubaccount(): never { throw off(); }
+  refund(): never { throw off(); }
+  getRefund(): never { throw off(); }
+  listRefunds(): never { throw off(); }
+  listTransactions(): never { throw off(); }
+  listRefundsBetween(): never { throw off(); }
+  listSettlements(): never { throw off(); }
+  listSettlementTransactions(): never { throw off(); }
 }

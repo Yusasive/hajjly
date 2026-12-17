@@ -11,7 +11,7 @@ import { PageHeader, Table } from '@/components/console/shell';
 import { StatusBadge } from '@/components/status-badge';
 import { formatDateTime } from '@/lib/format';
 import { CohortForm } from '@/components/forms/cohort-form';
-import { api, ApiClientError, downloadFile } from '@/lib/api';
+import { api, ApiClientError, downloadFile, idempotencyKey } from '@/lib/api';
 import { useIsAdmin } from '@/lib/use-role';
 
 export default function StaffCohort() {
@@ -47,6 +47,40 @@ export default function StaffCohort() {
         title={c.title}
         subtitle={c.status !== 'DRAFT' && <Link href={`/cohorts/${c.slug}`} className="text-pine underline">View public page</Link>}
         action={
+          isAdmin && ['OPEN', 'FULL', 'CONFIRMED'].includes(c.status) ? (
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  const reason = prompt('Why is this cohort being cancelled? Every paid traveller gets a full refund, and every booking is cancelled.');
+                  if (reason && confirm(`Cancel "${c.title}" for everyone? This cannot be undone.`)) void act(() => api(`/staff/cohorts/${id}/cancel`, { method: 'POST', body: { reason } }), 'Cancelled. Refunds are being created; a second admin approves them on the Refunds page.');
+                }}
+              >
+                Cancel cohort
+              </Button>
+              {c.status !== 'CONFIRMED' && (
+                <Button loading={busy} onClick={() => act(() => api(`/staff/cohorts/${id}/confirm`, { method: 'POST' }), 'Confirmed.')}>
+                  Confirm cohort
+                </Button>
+              )}
+            </div>
+          ) : isAdmin && c.status === 'CANCELLED' ? (
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  const r = await api<{ approved: number; skipped: number }>(`/staff/cohorts/${id}/refunds/approve`, { method: 'POST', headers: { 'idempotency-key': idempotencyKey() } });
+                  setMessage({ tone: 'success', text: `${r.approved} refund${r.approved === 1 ? '' : 's'} approved.${r.skipped ? ` ${r.skipped} need a different admin (you started them).` : ''}` });
+                } catch (err) {
+                  setMessage({ tone: 'error', text: err instanceof Error ? err.message : 'Failed' });
+                }
+              }}
+            >
+              Approve this cohort’s refunds
+            </Button>
+          ) :
           isAdmin &&
           c.status === 'DRAFT' && (
             <div className="flex gap-2">

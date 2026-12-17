@@ -104,3 +104,6 @@ export async function downloadFile(path: string, fallbackName: string, retried =
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/** Money endpoints need an Idempotency-Key (TRD 10.1). Make one per user action, reuse it on retry. */
+export const idempotencyKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);

@@ -3,6 +3,7 @@ import { Fraunces, Inter } from 'next/font/google';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import './globals.css';
+import { NoticeBell } from '@/components/notice-bell';
 import { Providers } from './providers';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
@@ -28,7 +29,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <nav className="flex items-center gap-5 text-sm font-medium text-ink/70">
                 <Link href="/cohorts" className="hover:text-ink">Cohorts</Link>
                 <Link href="/bookings" className="hover:text-ink">Bookings</Link>
+                <Link href="/support" className="hover:text-ink">Help</Link>
                 <Link href="/account" className="hover:text-ink">Account</Link>
+                <NoticeBell />
               </nav>
             </div>
           </header>

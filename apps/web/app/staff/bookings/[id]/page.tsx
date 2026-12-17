@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { BookingFile } from '@/components/console/booking-file';
+import { BookingRefunds, CancelAndRefund } from '@/components/console/refunds';
 import { PageHeader } from '@/components/console/shell';
 import { api, ApiClientError } from '@/lib/api';
 import { useMe } from '@/lib/session';
@@ -31,6 +32,18 @@ export default function StaffBooking() {
           void queryClient.invalidateQueries({ queryKey: ['staff', 'queue'] });
         }}
       />
+      <div className="mt-6 flex flex-col gap-6">
+        <BookingRefunds bookingId={id} me={me.data} />
+        {file.data.status === 'PAID' && (
+          <CancelAndRefund
+            bookingId={id}
+            onDone={() => {
+              void queryClient.invalidateQueries({ queryKey: ['staff', 'file', id] });
+              void queryClient.invalidateQueries({ queryKey: ['staff', 'refunds'] });
+            }}
+          />
+        )}
+      </div>
     </>
   );
 }

@@ -212,6 +212,17 @@ export class BookingsService {
     return tx.booking.findUnique({ where: { id: bookingId }, include: fileInclude });
   }
 
+  /** The booking created for an application (notifications about the decision). */
+  fileContextByApplication(applicationId: string) {
+    return this.prisma.booking.findFirst({ where: { applicationId }, include: fileInclude });
+  }
+
+  /** Paid bookings of a cohort (cohort-wide notices). */
+  async paidTravellerIds(cohortId: string): Promise<{ bookingId: string; userId: string }[]> {
+    const rows = await this.prisma.booking.findMany({ where: { cohortId, status: 'PAID' }, select: { id: true, userId: true } });
+    return rows.map((r) => ({ bookingId: r.id, userId: r.userId }));
+  }
+
   /** Locks a booking inside the caller's transaction (Fulfilment context). */
   lockForFulfilment(tx: Tx, bookingId: string) {
     return this.states.lock(tx, bookingId);
@@ -270,6 +281,30 @@ export class BookingsService {
       orderBy: { paidAt: 'asc' },
       take: filter.limit ?? 500,
     });
+  }
+
+  // ------------------------------------------------------------ Refunds (called by the Money context)
+
+  /** A-07: admin cancels a paid booking as part of a refund. Releases the paid seat. */
+  async cancelPaidForRefund(tx: Tx, bookingId: string, reason: string): Promise<Booking> {
+    const booking = await this.states.lock(tx, bookingId);
+    if (booking.status !== 'PAID') throw new ApiError('CONFLICT', 'Only a paid booking can be cancelled with a refund.', HttpStatus.CONFLICT, { status: booking.status });
+    return this.states.transition(tx, bookingId, 'CANCELLED', { reason });
+  }
+
+  /**
+   * TRD 5.2: a cancelled cohort cancels every active booking. Returns the status
+   * the booking had, so the caller refunds the ones that were PAID. Safe to repeat.
+   */
+  async cancelForCohort(tx: Tx, bookingId: string): Promise<BookingStatus> {
+    const booking = await this.states.lock(tx, bookingId);
+    const before = booking.status as BookingStatus;
+    if (before === 'PENDING_APPROVAL' && booking.applicationId) {
+      const app = await tx.application.findUniqueOrThrow({ where: { id: booking.applicationId } });
+      if (app.status === 'PENDING' || app.status === 'WAITLISTED') await this.applications.transition(tx, booking.applicationId, 'DECLINED', { note: 'The cohort was cancelled.' });
+    }
+    if (before === 'PENDING_APPROVAL' || before === 'HELD' || before === 'PAID') await this.states.transition(tx, bookingId, 'CANCELLED', { reason: 'COHORT_CANCELLED' });
+    return before;
   }
 
   /** IDs of every booking in a cohort (retention). */

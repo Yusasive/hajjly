@@ -188,6 +188,22 @@ Business and legal items that engineering cannot settle but will be blocked by. 
 
 ### M6. MVP feature complete (sprint 6, ends week 12)
 
+**Status (15 Dec 2026):** built and tested locally. Test suites: `refunds.e2e.spec.ts` (9), `notifications.e2e.spec.ts` (7), `reconciliation.e2e.spec.ts` (2), `support.e2e.spec.ts` (1), plus refund calculator and template unit tests. Every exit criterion passes in tests against a fake Paystack server:
+- AC8: a refund tracked to COMPLETED, and a FAILED refund alerting admin.
+- AC9: every P0 trigger, produced by the real flows.
+- A template edit is used for the next message.
+- Re-running reconciliation does not duplicate, and an altered amount shows as AMOUNT_MISMATCH.
+- A redelivered event sends nothing new.
+
+The notification pipeline was also run against the real API and worker (SMS and WhatsApp logged, email in MailHog, in-app).
+
+**Pending:**
+- Paystack test mode: refunds, refund webhooks and the listing endpoints. Field names were written from the documentation and are flagged in the code.
+- Termii delivery report format.
+- Meta template approval and WhatsApp Cloud API credentials.
+- The four-eyes threshold (gate). The default 0 makes a second admin approve every refund.
+- The refund recovery clause in the operator agreement (gate).
+
 **Scope**
 - Refund calculator from the booking's schedule snapshot, four-eyes approval above threshold, Paystack refund call and webhook status.
 - Cohort cancellation job: 100% refunds for PAID bookings, cancel HELD bookings. Confirm and cancel at payment deadline.

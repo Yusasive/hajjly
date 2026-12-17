@@ -106,7 +106,14 @@ export class StaffCohortsController {
   @Roles('ADMIN')
   @Post(':id/cancel')
   @HttpCode(HttpStatus.OK)
-  cancel(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(cohortCancelSchema)) body: z.output<typeof cohortCancelSchema>): Promise<CohortAdminView> {
-    return this.cohorts.cancel(id, body.reason);
+  cancel(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(cohortCancelSchema)) body: z.output<typeof cohortCancelSchema>): Promise<CohortAdminView> {
+    return this.cohorts.cancel(id, body.reason, user.id);
+  }
+
+  @Roles('ADMIN')
+  @Post(':id/confirm')
+  @HttpCode(HttpStatus.OK)
+  confirm(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<CohortAdminView> {
+    return this.cohorts.confirm(id, user.id);
   }
 }

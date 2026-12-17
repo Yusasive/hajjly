@@ -1,6 +1,6 @@
 # Hajjly: Technical Requirements Document
 
-**Version:** 1.6
+**Version:** 1.7
 **Date:** 4 December 2026
 **Owner:** Yusuf Abdullahi Temidayo
 **Status:** Draft for engineering review
@@ -50,6 +50,47 @@
 - The manifest is CSV only (no XLSX), with cells neutralised against spreadsheet formulas. Staff can download it too (`GET /staff/cohorts/:id/manifest`). The staff queue is `GET /staff/queue` with `cohortId`, `stage`, `needs` and `mine` filters, capped at 500 rows without cursor paging for the pilot.
 - Retention also aborts unfinished uploads after 24 hours and removes files of replaced documents that could not be deleted at the time. The open-refund and open-support checks read the Money and Engagement tables directly until Engagement has its own module (M6).
 
+
+**Changes in 1.7 (from building M6):**
+- **Refund calculator:** a pure function in `packages/shared`, used for the staff preview, the traveller's quote (T-12) and the refund itself. Percentages round down to the kobo, and a refund never exceeds what is left after earlier refunds.
+- **Refund causes:**
+  - TRAVELLER follows the booking's schedule snapshot.
+  - COHORT_CANCELLED, OPERATOR_REJECTED and PAYMENT_ISSUE refund everything.
+  - VISA_REFUSED refunds the package price less operator costs entered by the admin. The service fee is not refunded (to confirm).
+- **Who approves (four-eyes):**
+  - Agents request refunds; admins initiate them. Cancelling the booking happens in the same step; a zero refund only cancels.
+  - `REFUND_APPROVAL_THRESHOLD_MINOR` defaults to 0 until the business sets it (M6 gate), so a second admin approves every refund.
+  - Any deduction for operator costs always needs a second admin.
+  - System-created refunds need one admin.
+- **Refund statuses:** APPROVED can go straight to COMPLETED for offline payments, which an admin records with the bank transfer reference. FAILED can go back to APPROVED (retry).
+- **No double refunds:**
+  - Each Paystack refund carries `merchant_note = hajjly-refund:<id>`, and the worker looks for it before calling `POST /refund`.
+  - A 4xx from Paystack fails the refund at once; other errors retry 5 times.
+  - Refund webhooks are hints: the status is read from Paystack. A stale check every 15 minutes covers missed webhooks.
+  - A provider amount that differs is alerted and never settled automatically.
+- **Cohort lifecycle:**
+  - Admins can cancel published cohorts. `cohort.cancelled` carries the admin's ID, and the worker cancels every booking (declining pending applications) and creates 100% refunds.
+  - `POST /staff/cohorts/:id/refunds/approve` approves them in bulk, without letting an admin approve their own.
+  - Confirming needs `seatsPaid >= minimumSize`.
+  - A worker job confirms or cancels at the payment deadline and moves cohorts to DEPARTED and COMPLETED (which starts document retention).
+  - Transfer to another cohort is not built: the money sits with the original operator's subaccount.
+- **Notifications:**
+  - Templates live in code (`packages/shared/src/notifications.ts`) with their allowed variables. Admin edits are stored as `NotificationTemplate` rows and used from the next message.
+  - Placeholders are plain `{{variable}}` (no Handlebars helpers), reading only values that were passed in.
+  - Dedupe is a unique key on `Notification (eventId, userId, templateKey, channel)`.
+  - Each notice checks current data before going out, so a "pay now" notice is not sent once the booking is paid.
+  - Operators get one notice per paid booking (OPERATOR_NEW_BOOKING) instead of separate "new booking" and "payment received" notices.
+  - The account verification code stays outside the pipeline, sent directly by the OTP service.
+- **Channels and fallback:**
+  - Essential notices go on every channel the user has, so the SMS-to-email fallback only adds an email when none exists for that event.
+  - WhatsApp sends the Meta-approved template named after the key (lower case), with `|`-separated parameters. It is `off` by default and `log` is refused in staging and production.
+  - Delivery reports from Termii (`X-Termii-Signature`, HMAC-SHA512) and WhatsApp (`X-Hub-Signature-256`) are queued. The Termii field names are to be confirmed against a live account.
+- **Reconciliation:**
+  - One run per Lagos calendar day. A completed day is returned as it is; a failed or stuck run starts again on the same row.
+  - Settlements check that every settled transaction is a payment we recorded. Operator-share arithmetic waits for real settlement data.
+  - Items are resolved with a note and never changed to MATCHED.
+- **Support:** OPEN, PENDING_TRAVELLER and RESOLVED. A staff reply assigns the thread to that agent if it has no assignee. A traveller writing again reopens a resolved thread.
+- **Terraform:** WhatsApp and Termii webhook secrets are only referenced when switched on (`whatsapp_provider`, `termii_delivery_reports`), because ECS will not start a task that references a missing secret key.
 ---
 
 ## 1. Purpose and scope

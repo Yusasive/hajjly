@@ -12,8 +12,12 @@ export default function StaffLayout({ children }: { children: ReactNode }) {
         { href: '/staff/cohorts', label: 'Cohorts' },
         { href: '/staff/queue', label: 'Queue' },
         { href: '/staff/applications', label: 'Applications' },
+        { href: '/staff/refunds', label: 'Refunds' },
+        { href: '/staff/support', label: 'Support' },
+        { href: '/staff/reconciliation', label: 'Reconciliation' },
         { href: '/staff/operators', label: 'Operators' },
         { href: '/staff/packages', label: 'Packages' },
+        { href: '/staff/templates', label: 'Templates', roles: ['ADMIN'] },
         { href: '/staff/team', label: 'Team', roles: ['ADMIN'] },
       ]}
     >

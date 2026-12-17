@@ -119,9 +119,11 @@ describe('Cohort catalogue (M2)', () => {
     const raw = await prisma.cohort.findUniqueOrThrow({ where: { id: proposal.body.id } });
     expect(raw.groupInviteUrl).toMatch(/^v1\./); // encrypted at rest
 
-    // 7. Invalid transitions are refused.
+    // 7. Confirming needs the minimum paid; a published cohort can be cancelled (M6: refunds follow), and not reopened.
+    expect((await admin.post(`/staff/cohorts/${proposal.body.id}/confirm`, {})).status).toBe(422);
     const cancelOpen = await admin.post(`/staff/cohorts/${proposal.body.id}/cancel`, { reason: 'Testing cancellation rules' });
-    expect(cancelOpen.status).toBe(409);
+    expect(cancelOpen.body.status).toBe('CANCELLED');
+    expect((await admin.post(`/staff/cohorts/${proposal.body.id}/publish`, {})).status).toBe(409);
   });
 
   it('keeps operators inside their own data and enforces roles', async () => {

@@ -13,15 +13,30 @@ interface Txn {
   currency: string;
   status: 'abandoned' | 'success' | 'failed';
   paidAmount?: number;
+  paidAt?: string;
 }
 
 /**
  * A small stand-in for the Paystack API, so tests exercise the real adapter over HTTP.
  * Shapes follow Paystack's documented envelopes: { status, message, data }.
  */
+interface FakeRefund {
+  createdAt?: string;
+  id: number;
+  reference: string;
+  amount: number;
+  status: 'pending' | 'processing' | 'processed' | 'failed';
+  merchant_note: string | null;
+}
+
 export class FakePaystack {
   readonly secret = 'sk_test_hajjlyfake';
   readonly txns = new Map<string, Txn>();
+  readonly refunds = new Map<number, FakeRefund>();
+  /** Every POST /refund call, including refused ones. */
+  refundCalls = 0;
+  /** Make POST /refund answer 400 (e.g. the transaction was already reversed). */
+  refuseRefunds = false;
   readonly subaccounts: Record<string, unknown>[] = [];
   down = false;
   private server!: Server;
@@ -44,6 +59,27 @@ export class FakePaystack {
     if (!t) throw new Error(`unknown reference ${reference}`);
     t.status = 'success';
     t.paidAmount = amount ?? t.amount;
+    t.paidAt = new Date().toISOString();
+  }
+
+  /** Settlements for reconciliation tests: which transactions each one paid out. */
+  readonly settlements: { id: number; total_amount: number; status: string; settled_at: string; references: string[] }[] = [];
+
+  /** A successful transaction created outside checkout (fixtures for refund tests). */
+  addPaid(reference: string, amount: number, paidAt = new Date()): void {
+    this.txns.set(reference, { reference, amount, paidAmount: amount, email: 'x@example.com', subaccount: 'ACCT_x', transaction_charge: 0, bearer: 'account', callback_url: '', currency: 'NGN', status: 'success', paidAt: paidAt.toISOString() });
+  }
+
+  /** Paystack finishes (or fails) a refund. */
+  settleRefund(id: number, status: 'processed' | 'failed'): void {
+    this.refunds.get(id)!.status = status;
+  }
+
+  /** A refund.* webhook, as Paystack sends it after settling. */
+  refundWebhook(id: number, secret = this.secret): { body: string; signature: string } {
+    const r = this.refunds.get(id)!;
+    const body = JSON.stringify({ event: `refund.${r.status}`, data: { status: r.status, transaction_reference: r.reference, refund_reference: String(r.id), amount: r.amount, merchant_note: r.merchant_note } });
+    return { body, signature: createHmac('sha512', secret).update(body).digest('hex') };
   }
 
   /** A charge.success webhook body and its signature, as Paystack would send them. */
@@ -90,6 +126,51 @@ export class FakePaystack {
     if (req.method === 'POST' && url.pathname === '/subaccount') {
       this.subaccounts.push(body);
       return send(200, { status: true, message: 'Subaccount created', data: { subaccount_code: `ACCT_fake${this.subaccounts.length}` } });
+    }
+    if (req.method === 'POST' && url.pathname === '/refund') {
+      this.refundCalls++;
+      const t = this.txns.get(body.transaction);
+      if (!t || t.status !== 'success') return send(400, { status: false, message: 'Transaction not found' });
+      if (this.refuseRefunds) return send(400, { status: false, message: 'Transaction has been fully reversed' });
+      const already = [...this.refunds.values()].filter((r) => r.reference === t.reference && r.status !== 'failed').reduce((a, r) => a + r.amount, 0);
+      if (Number(body.amount) + already > (t.paidAmount ?? t.amount)) return send(400, { status: false, message: 'Refund amount cannot be more than the transaction amount' });
+      const r: FakeRefund = { id: 1000 + this.refunds.size, reference: t.reference, amount: Number(body.amount), status: 'pending', merchant_note: body.merchant_note ?? null, createdAt: new Date().toISOString() };
+      this.refunds.set(r.id, r);
+      return send(200, { status: true, message: 'Refund has been queued for processing', data: { id: r.id, status: r.status, amount: r.amount, currency: 'NGN', merchant_note: r.merchant_note, transaction: { id: 1, reference: t.reference } } });
+    }
+    const refundById = url.pathname.match(/^\/refund\/(\d+)$/);
+    if (req.method === 'GET' && refundById) {
+      const r = this.refunds.get(Number(refundById[1]));
+      if (!r) return send(404, { status: false, message: 'Refund not found' });
+      return send(200, { status: true, message: 'Refund retrieved', data: { id: r.id, status: r.status, amount: r.amount, merchant_note: r.merchant_note, transaction: 1 } });
+    }
+    const inPeriod = (iso?: string) => !!iso && iso >= (url.searchParams.get('from') ?? '') && iso < (url.searchParams.get('to') ?? '~');
+    const page = <T>(rows: T[]) => {
+      const per = Number(url.searchParams.get('perPage') ?? 50);
+      const n = Number(url.searchParams.get('page') ?? 1);
+      return { data: rows.slice((n - 1) * per, n * per), meta: { total: rows.length, page: n, pageCount: Math.max(1, Math.ceil(rows.length / per)) } };
+    };
+    if (req.method === 'GET' && url.pathname === '/transaction') {
+      const rows = [...this.txns.values()].filter((t) => t.status === 'success' && inPeriod(t.paidAt)).map((t) => ({ reference: t.reference, status: t.status, amount: t.paidAmount ?? t.amount, paid_at: t.paidAt }));
+      return send(200, { status: true, message: 'Transactions retrieved', ...page(rows) });
+    }
+    if (req.method === 'GET' && url.pathname === '/settlement') {
+      return send(200, { status: true, message: 'Settlements retrieved', ...page(this.settlements.filter((s) => inPeriod(s.settled_at))) });
+    }
+    const settlementTxns = url.pathname.match(/^\/settlement\/(\d+)\/transactions$/);
+    if (req.method === 'GET' && settlementTxns) {
+      const s = this.settlements.find((x) => x.id === Number(settlementTxns[1]));
+      const rows = (s?.references ?? []).map((ref) => ({ reference: ref, amount: this.txns.get(ref)?.paidAmount ?? 0 }));
+      return send(200, { status: true, message: 'Settlement transactions retrieved', ...page(rows) });
+    }
+    if (req.method === 'GET' && url.pathname === '/refund' && url.searchParams.get('from')) {
+      const rows = [...this.refunds.values()].filter((r) => inPeriod(r.createdAt)).map((r) => ({ id: r.id, status: r.status, amount: r.amount, merchant_note: r.merchant_note, transaction: 1 }));
+      return send(200, { status: true, message: 'Refunds retrieved', ...page(rows) });
+    }
+    if (req.method === 'GET' && url.pathname === '/refund') {
+      const ref = url.searchParams.get('transaction');
+      const rows = [...this.refunds.values()].filter((r) => r.reference === ref);
+      return send(200, { status: true, message: 'Refunds retrieved', data: rows.map((r) => ({ id: r.id, status: r.status, amount: r.amount, merchant_note: r.merchant_note, transaction: 1 })) });
     }
     send(404, { status: false, message: 'Not found' });
   }

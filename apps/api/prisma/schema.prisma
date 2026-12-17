@@ -114,6 +114,8 @@ model User {
   interests     String[]
   communityTags String[]
   onboardedAt   DateTime?
+  /** Optional channels the user wants (PRD 9). Essential notices ignore this; in-app is always on. */
+  notificationChannels String[] @default(["EMAIL", "SMS", "WHATSAPP"])
   mfaSecret     String? // KMS envelope-encrypted, staff and operators only
   operatorId    String?    @db.Uuid
   operator      Operator?  @relation(fields: [operatorId], references: [id])
@@ -459,16 +461,25 @@ model Notification {
   id          String    @id @default(uuid(7)) @db.Uuid
   userId      String    @db.Uuid
   templateKey String
-  channel     String
-  payload     Json
+  channel     String // EMAIL, SMS, WHATSAPP, IN_APP
+  /** Outbox event that caused it: one message per event, user, template and channel (TRD 11.1). */
+  eventId     String?
+  essential   Boolean   @default(false)
+  payload     Json // template variables
+  subject     String? // rendered when sent (in-app: when created)
+  body        String?
   status      String    @default("QUEUED") // QUEUED, SENT, DELIVERED, FAILED
   providerRef String?
   error       String?
+  attempts    Int       @default(0)
+  fallbackFor String?   @db.Uuid // essential SMS that failed: the email sent instead
   readAt      DateTime?
   sentAt      DateTime?
   createdAt   DateTime  @default(now())
 
+  @@unique([eventId, userId, templateKey, channel])
   @@index([userId, createdAt])
+  @@index([providerRef])
 }
 
 // ---------------------------------------------------------------- Platform

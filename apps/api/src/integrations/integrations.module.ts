@@ -8,6 +8,7 @@ import { TermiiSmsProvider } from './sms/termii-sms.provider';
 import { PAYMENT_PROVIDER } from './payments/payment.provider';
 import { PaystackProvider } from './payments/paystack.provider';
 import { UnconfiguredPaymentProvider } from './payments/unconfigured.provider';
+import { CloudWhatsAppProvider, LogWhatsAppProvider, OffWhatsAppProvider, WHATSAPP_PROVIDER } from './messaging/whatsapp.provider';
 import { ClamAvScanner } from './scanning/clamav-scanner';
 import { MALWARE_SCANNER, NoopMalwareScanner } from './scanning/malware-scanner';
 import { FILE_STORAGE } from './storage/file-storage';
@@ -45,7 +46,15 @@ import { S3FileStorage } from './storage/s3-file-storage';
       inject: [APP_CONFIG],
       useFactory: (config: AppConfig) => (config.MALWARE_SCANNER === 'clamav' ? new ClamAvScanner(config.CLAMAV_HOST, config.CLAMAV_PORT) : new NoopMalwareScanner()),
     },
+    {
+      provide: WHATSAPP_PROVIDER,
+      inject: [APP_CONFIG],
+      useFactory: (config: AppConfig) => {
+        if (config.WHATSAPP_PROVIDER === 'cloud') return new CloudWhatsAppProvider({ token: config.WHATSAPP_TOKEN!, phoneNumberId: config.WHATSAPP_PHONE_NUMBER_ID!, apiVersion: config.WHATSAPP_API_VERSION });
+        return config.WHATSAPP_PROVIDER === 'log' ? new LogWhatsAppProvider() : new OffWhatsAppProvider();
+      },
+    },
   ],
-  exports: [EMAIL_PROVIDER, SMS_PROVIDER, PAYMENT_PROVIDER, FILE_STORAGE, MALWARE_SCANNER],
+  exports: [EMAIL_PROVIDER, SMS_PROVIDER, PAYMENT_PROVIDER, FILE_STORAGE, MALWARE_SCANNER, WHATSAPP_PROVIDER],
 })
 export class IntegrationsModule {}

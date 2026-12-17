@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { travellerStageAction, type Stage } from '../fulfilment';
+import type { RefundCalculation, RefundStatus } from '../refunds';
+import type { Money } from '../money';
 import type { PriceBreakdown } from './cohort';
 import type { RefundRule } from './package';
 
@@ -130,4 +132,101 @@ export interface ReceiptLink {
   url: string;
   receiptNumber: string;
   expiresInSeconds: number;
+}
+
+// ------------------------------------------------------------------ Refunds (P-06, A-07)
+
+/** Staff start a refund (agents request, admins initiate). Booking is cancelled at the same time. */
+export const initiateRefundSchema = z.object({
+  cause: z.enum(['TRAVELLER', 'VISA_REFUSED', 'OPERATOR_REJECTED', 'PAYMENT_ISSUE']),
+  /** VISA_REFUSED: costs the operator already incurred, in kobo. */
+  operatorCostsMinor: z.string().regex(/^\d{1,15}$/).optional(),
+  note: z.string().trim().min(5, 'Say why (at least 5 characters).').max(500),
+});
+export type InitiateRefund = z.input<typeof initiateRefundSchema>;
+
+export const refundQuoteQuery = z.object({
+  cause: z.enum(['TRAVELLER', 'VISA_REFUSED', 'OPERATOR_REJECTED', 'PAYMENT_ISSUE', 'COHORT_CANCELLED']).default('TRAVELLER'),
+  operatorCostsMinor: z.string().regex(/^\d{1,15}$/).optional(),
+});
+
+export const refundDecisionSchema = z.object({ note: z.string().trim().max(500).optional() });
+export const rejectRefundSchema = z.object({ note: z.string().trim().min(5, 'Say why (at least 5 characters).').max(500) });
+
+export interface RefundQuote {
+  bookingId: string;
+  paid: Money;
+  calculation: RefundCalculation;
+  /** True when a second admin must approve (four-eyes). */
+  needsSecondApproval: boolean;
+}
+
+export interface RefundView {
+  id: string;
+  bookingId: string;
+  bookingReference: string;
+  traveller: { id: string; name: string };
+  cohortTitle: string;
+  amount: Money;
+  status: RefundStatus;
+  cause: string;
+  reason: string;
+  calculation: RefundCalculation;
+  initiatedBy: string | null;
+  approvedBy: string | null;
+  /** True while it waits for a second admin. */
+  needsSecondApproval: boolean;
+  providerReference: string | null;
+  /** Paid by bank transfer to the operator: refunded by transfer and recorded by an admin. */
+  paidOffline: boolean;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+/** What the traveller sees (P-06). */
+export interface TravellerRefundView {
+  id: string;
+  amount: Money;
+  status: RefundStatus;
+  explanation: string;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+// ------------------------------------------------------------------ Reconciliation (P-07, TRD 7.7)
+
+export const RECONCILIATION_RESULTS = ['MATCHED', 'MISSING_IN_HAJJLY', 'MISSING_AT_PROVIDER', 'AMOUNT_MISMATCH'] as const;
+export type ReconciliationResult = (typeof RECONCILIATION_RESULTS)[number];
+
+export const runReconciliationSchema = z.object({ date: z.iso.date().optional() });
+export const resolveItemSchema = z.object({ note: z.string().trim().min(5, 'Say what was found and done (at least 5 characters).').max(1000) });
+
+export interface ReconciliationRunView {
+  id: string;
+  provider: string;
+  /** The Lagos calendar day covered. */
+  date: string;
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  matched: number;
+  missingInHajjly: number;
+  missingAtProvider: number;
+  amountMismatch: number;
+  /** Non-matched items nobody has resolved yet. */
+  open: number;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface ReconciliationItemView {
+  id: string;
+  kind: 'TRANSACTION' | 'REFUND' | 'SETTLEMENT';
+  result: ReconciliationResult;
+  providerReference: string | null;
+  expected: Money | null;
+  actual: Money | null;
+  booking: { id: string; reference: string } | null;
+  resolution: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
 }

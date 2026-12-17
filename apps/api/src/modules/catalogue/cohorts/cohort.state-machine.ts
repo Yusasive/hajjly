@@ -30,7 +30,7 @@ export class CohortStateMachine {
     private readonly outbox: OutboxService,
   ) {}
 
-  async transition(tx: Tx, cohortId: string, to: CohortStatus, opts: { reason?: string; now?: Date } = {}): Promise<void> {
+  async transition(tx: Tx, cohortId: string, to: CohortStatus, opts: { reason?: string; now?: Date; actorId?: string | null } = {}): Promise<void> {
     const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Cohort" WHERE id = ${cohortId}::uuid FOR UPDATE`;
     if (!locked.length) throw ApiError.notFound('Cohort not found.');
     const cohort = await tx.cohort.findUniqueOrThrow({ where: { id: cohortId }, include: { package: { include: { operator: true } } } });
@@ -53,13 +53,20 @@ export class CohortStateMachine {
       }
     }
 
+    if (to === 'CONFIRMED' && cohort.seatsPaid < cohort.minimumSize) {
+      throw new ApiError('PRECONDITION_FAILED', `This cohort needs ${cohort.minimumSize} paid travellers to be confirmed; it has ${cohort.seatsPaid}.`, HttpStatus.UNPROCESSABLE_ENTITY, {
+        seatsPaid: cohort.seatsPaid,
+        minimumSize: cohort.minimumSize,
+      });
+    }
+
     await tx.cohort.update({ where: { id: cohortId }, data: { status: to } });
     await this.audit.record(tx, { action: `COHORT_${to}`, entityType: 'Cohort', entityId: cohortId, before: { status: from }, after: { status: to, reason: opts.reason } });
     await this.outbox.write(tx, {
       eventType: `cohort.${to.toLowerCase()}`,
       aggregateType: 'Cohort',
       aggregateId: cohortId,
-      payload: { cohortId, from, to, reason: opts.reason, packageVersion: cohort.package.version },
+      payload: { cohortId, from, to, reason: opts.reason, packageVersion: cohort.package.version, actorId: opts.actorId ?? null },
     });
   }
 }

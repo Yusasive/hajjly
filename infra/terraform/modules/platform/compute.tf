@@ -128,6 +128,8 @@ locals {
     { name = "RECEIPTS_BUCKET", value = aws_s3_bucket.this["receipts"].bucket },
     { name = "APP_FIELDS_KMS_KEY_ID", value = aws_kms_key.app_fields.arn },
     # TRD 8.1 step 6: the worker scans uploads with the ClamAV sidecar on localhost.
+    { name = "WHATSAPP_PROVIDER", value = var.whatsapp_provider },
+    { name = "REFUND_APPROVAL_THRESHOLD_MINOR", value = var.refund_approval_threshold_minor },
     { name = "MALWARE_SCANNER", value = "clamav" },
     { name = "CLAMAV_HOST", value = "127.0.0.1" },
     { name = "CLAMAV_PORT", value = "3310" },
@@ -151,8 +153,14 @@ locals {
     }
   }
 
-  app_secret_keys      = ["DATABASE_URL", "REDIS_URL", "JWT_ACCESS_SECRET", "OTP_PEPPER", "FIELD_ENCRYPTION_KEYS"]
-  provider_secret_keys = ["SMTP_URL", "EMAIL_FROM", "TERMII_API_KEY", "TERMII_BASE_URL", "TERMII_SENDER_ID", "PAYSTACK_SECRET_KEY"]
+  app_secret_keys = ["DATABASE_URL", "REDIS_URL", "JWT_ACCESS_SECRET", "OTP_PEPPER", "FIELD_ENCRYPTION_KEYS"]
+  # ECS refuses to start a task that references a missing JSON key, so optional
+  # provider keys are only referenced once the feature is switched on.
+  provider_secret_keys = concat(
+    ["SMTP_URL", "EMAIL_FROM", "TERMII_API_KEY", "TERMII_BASE_URL", "TERMII_SENDER_ID", "PAYSTACK_SECRET_KEY"],
+    var.whatsapp_provider == "cloud" ? ["WHATSAPP_TOKEN", "WHATSAPP_PHONE_NUMBER_ID", "WHATSAPP_APP_SECRET", "WHATSAPP_VERIFY_TOKEN"] : [],
+    var.termii_delivery_reports ? ["TERMII_WEBHOOK_SECRET"] : [],
+  )
 
   secrets = concat(
     [for k in local.app_secret_keys : { name = k, valueFrom = "${aws_secretsmanager_secret.app.arn}:${k}::" }],

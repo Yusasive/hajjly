@@ -1,6 +1,6 @@
 'use client';
 
-import { describeRefundSchedule, type BookingView, type ReceiptLink } from '@hajjly/shared';
+import { describeRefundSchedule, type BookingView, type ReceiptLink, type TravellerRefundView } from '@hajjly/shared';
 import { Button, Card, Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -42,6 +42,12 @@ function BookingPage() {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const booking = useQuery({ queryKey: ['booking', id], queryFn: () => api<BookingView>(`/bookings/${id}`), enabled: !!me.data, refetchInterval: 60_000 });
+  const refunds = useQuery({
+    queryKey: ['booking', id, 'refunds'],
+    queryFn: () => api<TravellerRefundView[]>(`/bookings/${id}/refunds`),
+    enabled: !!me.data && (booking.data?.status === 'PAID' || booking.data?.status === 'CANCELLED'),
+    refetchInterval: 60_000,
+  });
   const countdown = useCountdown(booking.data?.status === 'HELD' ? booking.data.holdExpiresAt : null);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -137,6 +143,30 @@ function BookingPage() {
           </Button>
         )}
       </Card>
+
+      {!!refunds.data?.length && (
+        <Card className="flex flex-col gap-3">
+          <h2 className="font-sans text-lg font-semibold">Your refund</h2>
+          {refunds.data.map((r) => (
+            <div key={r.id} className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-lg font-semibold">{money(r.amount)}</p>
+                <StatusBadge status={r.status} />
+              </div>
+              <p className="text-sm text-ink/80">{r.explanation}</p>
+              <p className="text-sm text-ink/60">
+                {r.status === 'COMPLETED' && r.completedAt
+                  ? `Sent back to your card or account on ${formatDateTime(r.completedAt)}. Banks can take a few working days to show it.`
+                  : r.status === 'FAILED'
+                    ? 'The refund did not go through. Hajjly has been alerted and will retry or contact you.'
+                    : r.status === 'PROCESSING'
+                      ? 'Paystack is processing your refund.'
+                      : 'Hajjly is reviewing your refund.'}
+              </p>
+            </div>
+          ))}
+        </Card>
+      )}
 
       <Card className="flex flex-col gap-3">
         <h2 className="font-sans text-lg font-semibold">Your price</h2>

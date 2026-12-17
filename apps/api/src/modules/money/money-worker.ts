@@ -6,6 +6,7 @@ import { DomainEventHandlers } from '../../platform/outbox/domain-event-handlers
 import { bullConnection, QUEUES } from '../../platform/queues/queues';
 import { PaymentsService } from './payments.service';
 import { ReceiptsService } from './receipts/receipts.service';
+import { RefundsService } from './refunds.service';
 import type { WebhookJob } from './webhook-queue';
 
 /**
@@ -26,6 +27,7 @@ export class MoneyWorker implements OnModuleInit, OnApplicationBootstrap, OnAppl
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     private readonly payments: PaymentsService,
     private readonly receipts: ReceiptsService,
+    private readonly refunds: RefundsService,
     private readonly events: DomainEventHandlers,
   ) {}
 
@@ -56,8 +58,9 @@ export class MoneyWorker implements OnModuleInit, OnApplicationBootstrap, OnAppl
       return outcome;
     }
     if (event.type === 'REFUND') {
-      this.logger.log({ reference: event.reference, status: event.status }, 'Refund webhook received (refund flow arrives in M6)');
-      return 'REFUND_IGNORED';
+      const outcome = await this.refunds.applyWebhook(event);
+      this.logger.log({ reference: event.reference, status: event.status, outcome }, 'Refund webhook applied');
+      return `REFUND_${outcome}`;
     }
     return 'IGNORED';
   }
@@ -68,6 +71,8 @@ export class MoneyWorker implements OnModuleInit, OnApplicationBootstrap, OnAppl
     try {
       const r = await this.payments.checkStalePayments();
       if (r.checked) this.logger.log(r, 'Stale payment check');
+      const refunds = await this.refunds.checkStaleRefunds();
+      if (refunds.checked) this.logger.log(refunds, 'Stale refund check');
     } catch (err) {
       this.logger.error({ err: String(err) }, 'Stale payment check failed');
     } finally {

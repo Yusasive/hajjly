@@ -6,12 +6,18 @@ import { PaymentStateMachine } from './payment.state-machine';
 import { StaffPaymentsController, TravellerPaymentsController, WebhooksController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 import { ReceiptsService } from './receipts/receipts.service';
+import { ReconciliationController } from './reconciliation.controller';
+import { ReconciliationService } from './reconciliation.service';
+import { ReconciliationRunStateMachine } from './reconciliation.state-machine';
+import { RefundStateMachine } from './refund.state-machine';
+import { StaffRefundsController, TravellerRefundsController } from './refunds.controller';
+import { RefundsService } from './refunds.service';
 import { WebhookQueue } from './webhook-queue';
 
 @Module({
   imports: [BookingModule, IdentityModule],
-  controllers: [TravellerPaymentsController, StaffPaymentsController, WebhooksController],
-  providers: [PaymentStateMachine, PaymentsService, ReceiptsService, WebhookQueue, IdempotencyInterceptor],
-  exports: [PaymentsService, ReceiptsService],
+  controllers: [TravellerPaymentsController, StaffPaymentsController, WebhooksController, TravellerRefundsController, StaffRefundsController, ReconciliationController],
+  providers: [PaymentStateMachine, PaymentsService, ReceiptsService, WebhookQueue, IdempotencyInterceptor, RefundStateMachine, RefundsService, ReconciliationRunStateMachine, ReconciliationService],
+  exports: [PaymentsService, ReceiptsService, RefundsService, ReconciliationService],
 })
 export class MoneyModule {}

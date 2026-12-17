@@ -5,7 +5,7 @@ import Redis from 'ioredis';
 import request from 'supertest';
 import { BookingsService } from '../src/modules/booking';
 import { SessionService } from '../src/modules/identity/auth/session.service';
-import { MoneyWorker, PaymentsService, ReceiptsService } from '../src/modules/money';
+import { MoneyWorker, RefundsService, PaymentsService, ReceiptsService } from '../src/modules/money';
 import { PAYMENT_PROVIDER } from '../src/integrations/payments/payment.provider';
 import { loadConfig } from '../src/platform/config/config';
 import { DomainEventHandlers } from '../src/platform/outbox/domain-event-handlers';
@@ -37,7 +37,7 @@ describe('Payments (M4)', () => {
     process.env.PAYSTACK_BASE_URL = paystack.url;
     ({ app, messages, redis, storage } = await createTestApp());
     prisma = app.get(PrismaService);
-    worker = new MoneyWorker(loadConfig(), app.get(PAYMENT_PROVIDER), app.get(PaymentsService), app.get(ReceiptsService), new DomainEventHandlers());
+    worker = new MoneyWorker(loadConfig(), app.get(PAYMENT_PROVIDER), app.get(PaymentsService), app.get(ReceiptsService), app.get(RefundsService), new DomainEventHandlers());
     webhookQueue = new Queue(QUEUES.PAYMENT_WEBHOOKS, { connection: bullConnection(loadConfig().REDIS_URL) });
     operatorId = (await prisma.operator.create({ data: { name: 'Pay Ops Ltd', licenceNumber: 'LIC-P', contactEmail: 'p@x.example', contactPhone: '+2348030000000', status: 'ACTIVE', paystackSubaccount: 'ACCT_payops' } })).id;
   });

@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma, type Payment } from '@prisma/client';
-import type { PaymentStart } from '@hajjly/shared';
+import type { PaymentStart, RefundCalculation } from '@hajjly/shared';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { APP_CONFIG, AppConfig } from '../../platform/config/config';
 import { AuditService } from '../../platform/audit/audit.service';
@@ -244,7 +244,17 @@ export class PaymentsService {
         paymentId: payment.id,
         amountMinor: payment.amountMinor,
         reason,
-        calculation: { rule: reason, percentOfPayment: 100, explanation: 'Payment arrived for a booking that cannot be honoured; full refund.' },
+        calculation: {
+          cause: 'PAYMENT_ISSUE',
+          amountMinor: payment.amountMinor.toString(),
+          packageRefundMinor: payment.amountMinor.toString(),
+          serviceFeeRefundMinor: '0',
+          daysBeforeDeparture: 0,
+          rule: null,
+          operatorCostsMinor: null,
+          capped: false,
+          explanation: `The payment could not be honoured (${reason}), so it is refunded in full.`,
+        } satisfies RefundCalculation,
         initiatedById: null,
       },
     });

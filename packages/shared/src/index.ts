@@ -13,3 +13,5 @@ export * from './schemas/booking';
 export * from './catalogue-defaults';
 export * from './fulfilment';
 export * from './schemas/fulfilment';
+export * from './notifications';
+export * from './schemas/engagement';

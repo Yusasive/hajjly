@@ -4,11 +4,12 @@ import { Button, Card } from '@hajjly/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
+import { NotificationSettings } from '@/components/notification-settings';
 import { api } from '@/lib/api';
 import { homeFor } from '@/lib/routing';
 import { meQueryKey, useMe } from '@/lib/session';
 
-/** Placeholder home for signed-in travellers. Bookings arrive in M3. */
+/** Signed-in traveller's account: profile, sign out and notification settings. */
 export default function AccountPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -51,6 +52,10 @@ export default function AccountPage() {
           Sign out
         </Button>
       </Card>
+      <div className="mt-6">
+        <NotificationSettings />
+      </div>
     </div>
   );
 }
+

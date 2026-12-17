@@ -141,8 +141,8 @@ export class Client {
     return this.agent.get(`/api/v1${path}`).set('x-forwarded-for', this.ip);
   }
 
-  async post(path: string, body?: object): Promise<Response> {
-    return this.track(await this.agent.post(`/api/v1${path}`).set('x-forwarded-for', this.ip).set('x-csrf-token', this.csrf).send(body ?? {}));
+  async post(path: string, body?: object, headers: Record<string, string> = {}): Promise<Response> {
+    return this.track(await this.agent.post(`/api/v1${path}`).set('x-forwarded-for', this.ip).set('x-csrf-token', this.csrf).set(headers).send(body ?? {}));
   }
 
   async put(path: string, body?: object): Promise<Response> {

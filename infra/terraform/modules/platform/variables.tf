@@ -115,3 +115,25 @@ variable "clamav_image" {
   type        = string
   default     = "clamav/clamav-debian:1.4" # the Alpine image has no ARM64 build
 }
+
+variable "whatsapp_provider" {
+  description = "TRD 11.2: off until Meta approves the templates, then cloud. Cloud needs WHATSAPP_* keys in the providers secret."
+  type        = string
+  default     = "off"
+  validation {
+    condition     = contains(["off", "cloud"], var.whatsapp_provider)
+    error_message = "whatsapp_provider must be off or cloud."
+  }
+}
+
+variable "termii_delivery_reports" {
+  description = "Accept Termii delivery reports. Needs TERMII_WEBHOOK_SECRET in the providers secret."
+  type        = bool
+  default     = false
+}
+
+variable "refund_approval_threshold_minor" {
+  description = "TRD 7.6 four-eyes rule, in kobo. Refunds above this need a second admin. 0 = every refund."
+  type        = string
+  default     = "0"
+}
