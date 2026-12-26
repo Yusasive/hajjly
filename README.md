@@ -59,7 +59,7 @@ pnpm test           # api tests (23 suites) run against real Postgres and Redis 
 pnpm build && node scripts/bundle-budget.mjs apps/web   # 170 KB gzipped JS per traveller route
 pnpm --filter @hajjly/web test:e2e                      # Playwright desktop + mobile E2E & WCAG 2.1 AA suite
 ```
-
+  
 ## Operations & DLQ CLI
 
 ```bash
