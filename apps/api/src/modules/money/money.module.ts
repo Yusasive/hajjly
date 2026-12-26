@@ -4,6 +4,8 @@ import { IdentityModule } from '../identity';
 import { IdempotencyInterceptor } from '../../platform/http/idempotency.interceptor';
 import { PaymentStateMachine } from './payment.state-machine';
 import { StaffPaymentsController, TravellerPaymentsController, WebhooksController } from './payments.controller';
+import { PublicPaymentLinksController, TravellerPaymentLinksController } from './payment-links.controller';
+import { PaymentLinksService } from './payment-links.service';
 import { PaymentsService } from './payments.service';
 import { ReceiptsService } from './receipts/receipts.service';
 import { ReconciliationController } from './reconciliation.controller';
@@ -16,8 +18,8 @@ import { WebhookQueue } from './webhook-queue';
 
 @Module({
   imports: [BookingModule, IdentityModule],
-  controllers: [TravellerPaymentsController, StaffPaymentsController, WebhooksController, TravellerRefundsController, StaffRefundsController, ReconciliationController],
-  providers: [PaymentStateMachine, PaymentsService, ReceiptsService, WebhookQueue, IdempotencyInterceptor, RefundStateMachine, RefundsService, ReconciliationRunStateMachine, ReconciliationService],
+  controllers: [TravellerPaymentLinksController, PublicPaymentLinksController, TravellerPaymentsController, StaffPaymentsController, WebhooksController, TravellerRefundsController, StaffRefundsController, ReconciliationController],
+  providers: [PaymentStateMachine, PaymentsService, PaymentLinksService, ReceiptsService, WebhookQueue, IdempotencyInterceptor, RefundStateMachine, RefundsService, ReconciliationRunStateMachine, ReconciliationService],
   exports: [PaymentsService, ReceiptsService, RefundsService, ReconciliationService],
 })
 export class MoneyModule {}

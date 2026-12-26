@@ -1,11 +1,11 @@
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Query, Req, UploadedFile, UseInterceptors } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { initiatePaymentSchema, offlinePaymentSchema, verifyPaymentSchema, type BookingView, type PaymentStart, type ReceiptLink } from '@hajjly/shared';
 import type { Request } from 'express';
 import { createHash } from 'node:crypto';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { PAYMENT_PROVIDER, type PaymentProvider } from '../../integrations/payments/payment.provider';
 import { ApiError } from '../../platform/http/api-error';
 import { Idempotent } from '../../platform/http/idempotency.interceptor';
@@ -16,7 +16,10 @@ import { PaymentsService } from './payments.service';
 import { ReceiptsService } from './receipts/receipts.service';
 import { WebhookQueue } from './webhook-queue';
 
-/** P-01, P-02: traveller pays for a held seat. */
+/** One receipt per payment; without an ID, the latest. */
+const receiptQuery = z.object({ payment: z.uuid().optional() });
+
+/** P-01, P-02: traveller pays for their seat, at once or by instalments. */
 @Roles('TRAVELLER')
 @Controller('bookings/:id')
 export class TravellerPaymentsController {
@@ -29,7 +32,7 @@ export class TravellerPaymentsController {
   @Post('payments')
   @Idempotent()
   start(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(initiatePaymentSchema)) body: z.output<typeof initiatePaymentSchema>): Promise<PaymentStart> {
-    return this.payments.initiate(user.id, id, body.email);
+    return this.payments.initiate(user.id, id, body.email, body.pay);
   }
 
   /** The callback page calls this with Paystack's reference, then shows the booking. */
@@ -41,8 +44,8 @@ export class TravellerPaymentsController {
   }
 
   @Get('receipt')
-  receipt(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<ReceiptLink> {
-    return this.receipts.linkForUser(user.id, id);
+  receipt(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query(new ZodPipe(receiptQuery)) q: z.output<typeof receiptQuery>): Promise<ReceiptLink> {
+    return this.receipts.linkForUser(user.id, id, q.payment);
   }
 }
 

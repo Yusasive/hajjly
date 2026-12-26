@@ -4,6 +4,7 @@ import { APP_CONFIG, AppConfig } from '../../platform/config/config';
 import { DomainEventHandlers } from '../../platform/outbox/domain-event-handlers';
 import { bullConnection, QUEUES } from '../../platform/queues/queues';
 import { DocumentsService } from './documents.service';
+import { NeedsService } from './needs.service';
 
 type ScanJob = { documentId: string };
 
@@ -26,6 +27,7 @@ export class DocumentJobs implements OnModuleInit, OnApplicationBootstrap, OnApp
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly documents: DocumentsService,
+    private readonly needs: NeedsService,
     private readonly events: DomainEventHandlers,
   ) {
     this.queue = new Queue<ScanJob>(QUEUES.DOCUMENT_SCANS, {
@@ -39,6 +41,11 @@ export class DocumentJobs implements OnModuleInit, OnApplicationBootstrap, OnApp
     this.events.on('document.received', async (e) => {
       const { documentId } = e.payload as { documentId: string };
       await this.queue.add('scan', { documentId }, { jobId: `scan-${documentId}` });
+    });
+    this.events.on('booking.moved', async (e) => {
+      const { fromBookingId } = e.payload as { fromBookingId: string };
+      await this.documents.followMove(fromBookingId, e.aggregateId);
+      await this.needs.followMove(fromBookingId, e.aggregateId);
     });
     this.events.on('cohort.completed', async (e) => {
       await this.documents.scheduleDeletion(e.aggregateId);
@@ -76,7 +83,8 @@ export class DocumentJobs implements OnModuleInit, OnApplicationBootstrap, OnApp
     try {
       const marked = await this.documents.scheduleDeletion();
       const r = await this.documents.purge(now);
-      this.logger.log({ marked, ...r }, 'Document retention run');
+      const personal = await this.needs.purge(now);
+      this.logger.log({ marked, personal, ...r }, 'Document retention run');
     } catch (err) {
       this.logger.error({ alert: 'document_retention_failed', err: String(err) }, 'Document retention failed');
     } finally {

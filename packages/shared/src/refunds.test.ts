@@ -69,3 +69,15 @@ test('never more than what is left after earlier refunds', () => {
   assert.match(r.explanation, /Limited to ₦250,000/);
   assert.equal(calculateRefund({ ...base, cause: 'COHORT_CANCELLED', alreadyRefundedMinor: 500_000_000n }).amountMinor, '0');
 });
+
+test('a part-paid seat: the operator’s costs come out of what was paid', () => {
+  const half = calculateRefund({ ...base, paidMinor: 212_500_000n, at: at(61) });
+  assert.deepEqual([half.amountMinor, half.keptMinor], ['170500000', '42000000']); // 10% of the package is kept
+  assert.equal(calculateRefund({ ...base, paidMinor: 30_000_000n, at: at(61) }).amountMinor, '0');
+  assert.equal(calculateRefund({ ...base, cause: 'COHORT_CANCELLED', paidMinor: 30_000_000n }).amountMinor, '30000000');
+});
+
+test('moving to a cheaper trip refunds only the difference', () => {
+  assert.equal(calculateRefund({ ...base, cause: 'PRICE_DIFFERENCE', paidMinor: 430_000_000n }).amountMinor, '5000000');
+  assert.equal(calculateRefund({ ...base, cause: 'PRICE_DIFFERENCE', paidMinor: 430_000_000n, alreadyRefundedMinor: 5_000_000n }).amountMinor, '0');
+});

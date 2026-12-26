@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DOCUMENT_MIME_TYPES, MAX_DOCUMENT_BYTES, STAGES, type DocumentStatus, type Stage } from '../fulfilment';
 import type { ChecklistItem } from './package';
+import { passportSchema } from './trip';
 
 /** POST /bookings/:id/documents/upload-url (TRD 8.1). */
 export const uploadRequestSchema = z.object({
@@ -25,11 +26,16 @@ export type NextOfKin = z.output<typeof nextOfKinSchema>;
 
 /** A-05. */
 export const documentReviewSchema = z
-  .object({ decision: z.enum(['APPROVE', 'NEEDS_FIXING']), reason: z.string().trim().max(300).optional() })
+  .object({ decision: z.enum(['APPROVE', 'NEEDS_FIXING']), reason: z.string().trim().max(300).optional(), passport: passportSchema.optional() })
   .refine((v) => v.decision === 'APPROVE' || (v.reason?.length ?? 0) >= 5, { path: ['reason'], message: 'Tell the traveller what to fix (at least 5 characters).' });
 export type DocumentReview = z.input<typeof documentReviewSchema>;
 
-export const setStageSchema = z.object({ stage: z.enum(STAGES), note: z.string().trim().max(500).optional() });
+export const setStageSchema = z.object({
+  stage: z.enum(STAGES),
+  note: z.string().trim().max(500).optional(),
+  /** VISA_PROCESSING and VISA_REFUSED: spent on this visa so far, in kobo. It is not refunded if the traveller misses a payment, moves or is refused. */
+  visaCostMinor: z.string().regex(/^\d{1,13}$/).optional(),
+});
 export type SetStage = z.input<typeof setStageSchema>;
 
 /** O-05: the operator confirms or rejects a paid booking. Rejection goes to admin for a refund decision. */
@@ -81,9 +87,11 @@ export interface TravellerDocumentsView {
   checklist: ChecklistEntry[];
   /** Saved next-of-kin details, if the package asks for them. */
   nextOfKin: NextOfKin | null;
-  /** T-10: shown to PAID travellers only. */
+  /** T-10: once the visa is approved and they asked to join. */
   groupInviteUrl: string | null;
   needsDocumentConsent: boolean;
+  /** After a refused visa: approved documents may be sent again. */
+  retrying: boolean;
 }
 
 export interface Person {
@@ -126,6 +134,10 @@ export interface BookingFileView {
   nextStages: Stage[];
   /** True when every required item is approved (SENT_TO_OPERATOR allowed). */
   readyForOperator: boolean;
+  /** Recorded visa cost, in kobo. */
+  visaCostMinor: string;
+  /** Family: who looks after this booking. */
+  managedBy: string | null;
 }
 
 /** O-04: a booking in an operator's cohort. */

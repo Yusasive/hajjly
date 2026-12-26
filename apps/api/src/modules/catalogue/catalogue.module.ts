@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { IdentityModule } from '../identity';
+import { PublicBatchesController, StaffBatchesController } from './batches/batches.controller';
+import { BatchesService } from './batches/batches.service';
 import { CohortSeats } from './cohorts/cohort-seats.state-machine';
 import { CohortStateMachine } from './cohorts/cohort.state-machine';
 import { OperatorCohortsController, PublicCohortsController, StaffCohortsController } from './cohorts/cohorts.controller';
@@ -12,8 +14,8 @@ import { PackagesService } from './packages/packages.service';
 
 @Module({
   imports: [IdentityModule],
-  controllers: [PublicCohortsController, OperatorCohortsController, StaffCohortsController, StaffOperatorsController, StaffBanksController, OperatorPackagesController, StaffPackagesController],
-  providers: [OperatorsService, OperatorStateMachine, PackagesService, CohortsService, CohortStateMachine, CohortSeats],
+  controllers: [PublicBatchesController, StaffBatchesController, PublicCohortsController, OperatorCohortsController, StaffCohortsController, StaffOperatorsController, StaffBanksController, OperatorPackagesController, StaffPackagesController],
+  providers: [BatchesService, OperatorsService, OperatorStateMachine, PackagesService, CohortsService, CohortStateMachine, CohortSeats],
   exports: [CohortsService, CohortSeats],
 })
 export class CatalogueModule {}

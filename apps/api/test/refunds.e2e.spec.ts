@@ -268,7 +268,7 @@ describe('Refunds and cohort cancellation (M6)', () => {
     expect(done.body).toMatchObject({ status: 'COMPLETED', providerReference: 'GTB-TRF-88812' });
   });
 
-  it('A-07: cancelling a cohort cancels every booking and refunds each paid traveller in full, once', async () => {
+  it('A-07: cancelling a cohort releases every seat, lets paid travellers choose, and refunds them in full, once, if they do not answer', async () => {
     const cohort = await makeCohort({ departureInDays: 10 }); // inside every schedule window: still 100%
     const paidA = await booking(cohort.id);
     const paidB = await booking(cohort.id);
@@ -281,17 +281,21 @@ describe('Refunds and cohort cancellation (M6)', () => {
     const event = await prisma.outboxEvent.findFirstOrThrow({ where: { eventType: 'cohort.cancelled', aggregateId: cohort.id } });
     expect(event.payload).toMatchObject({ actorId: adminA });
 
-    expect(await refunds.handleCohortCancelled(cohort.id, adminA)).toEqual({ cancelled: 4, refunds: 2 });
+    expect(await refunds.handleCohortCancelled(cohort.id, adminA)).toEqual({ cancelled: 4, refunds: 0 });
     expect(await refunds.handleCohortCancelled(cohort.id, adminA)).toEqual({ cancelled: 0, refunds: 0 }); // redelivery changes nothing
-    for (const t of [paidA, paidB, held, applicant]) expect((await prisma.booking.findUniqueOrThrow({ where: { id: t.bookingId } })).status).toBe('CANCELLED');
+    for (const t of [held, applicant]) expect((await prisma.booking.findUniqueOrThrow({ where: { id: t.bookingId } })).status).toBe('CANCELLED');
+    for (const t of [paidA, paidB]) expect(await prisma.booking.findUniqueOrThrow({ where: { id: t.bookingId } })).toMatchObject({ status: 'TRANSFERRED', choiceDueAt: expect.any(Date) });
+    expect(await refunds.refundUnanswered(new Date(Date.now() + 6 * 86_400_000))).toBe(0);
+    expect(await refunds.refundUnanswered(new Date(Date.now() + 8 * 86_400_000))).toBe(2);
+    expect(await refunds.refundUnanswered(new Date(Date.now() + 8 * 86_400_000))).toBe(0);
+    for (const t of [paidA, paidB]) expect((await prisma.booking.findUniqueOrThrow({ where: { id: t.bookingId } })).status).toBe('CANCELLED');
     expect((await prisma.application.findFirstOrThrow({ where: { userId: applicant.userId } })).status).toBe('DECLINED');
     expect(await prisma.cohort.findUniqueOrThrow({ where: { id: cohort.id } })).toMatchObject({ seatsTaken: 0, seatsPaid: 0 });
 
     const list = (await b.get(`/staff/refunds?status=REQUESTED`)).body.filter((r: { bookingId: string }) => [paidA.bookingId, paidB.bookingId].includes(r.bookingId));
     expect(list).toHaveLength(2);
-    for (const r of list) expect(r).toMatchObject({ amount: { amountMinor: '425000000' }, cause: 'COHORT_CANCELLED', needsSecondApproval: true });
+    for (const r of list) expect(r).toMatchObject({ amount: { amountMinor: '425000000' }, cause: 'COHORT_CANCELLED', needsSecondApproval: false }); // nobody at Hajjly asked for these, so any admin may approve
 
-    expect((await money(a, `/staff/cohorts/${cohort.id}/refunds/approve`, {})).body).toEqual({ approved: 0, skipped: 2 }); // the canceller cannot approve
     expect((await money(b, `/staff/cohorts/${cohort.id}/refunds/approve`, {})).body).toEqual({ approved: 2, skipped: 0 });
   });
 

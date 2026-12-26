@@ -1,10 +1,11 @@
 'use client';
 
 import type { NotificationPrefs, OptionalChannel } from '@hajjly/shared';
-import { Card, Notice } from '@hajjly/ui';
+import { Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '@/lib/api';
+import { errorText, Panel } from './traveller/ui';
 
 const CHANNEL_LABELS: Record<OptionalChannel, string> = { EMAIL: 'Email', SMS: 'SMS', WHATSAPP: 'WhatsApp' };
 
@@ -13,30 +14,39 @@ export function NotificationSettings() {
   const queryClient = useQueryClient();
   const prefs = useQuery({ queryKey: ['notification-prefs'], queryFn: () => api<NotificationPrefs>('/notifications/preferences') });
   const [error, setError] = useState<string>();
-  if (!prefs.data) return null;
+  const data = prefs.data;
+  if (!data?.channels) return null;
   const toggle = async (c: OptionalChannel, on: boolean) => {
     setError(undefined);
-    const channels = on ? [...prefs.data.channels, c] : prefs.data.channels.filter((x) => x !== c);
+    const channels = on ? [...data.channels, c] : data.channels.filter((x) => x !== c);
     try {
       queryClient.setQueryData(['notification-prefs'], await api<NotificationPrefs>('/notifications/preferences', { method: 'PATCH', body: { channels } }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(errorText(err, 'We couldn’t save that. Try again.'));
     }
   };
   return (
-    <Card className="flex flex-col gap-3">
-      <h2 className="font-sans text-lg font-semibold">How we contact you</h2>
-      <p className="text-sm text-ink/70">Payment, seat and cancellation notices always reach you on every channel you have. These settings cover everything else.</p>
-      {(Object.keys(CHANNEL_LABELS) as OptionalChannel[]).map((c) => {
-        const available = prefs.data.available.includes(c);
-        return (
-          <label key={c} className="flex min-h-11 items-center gap-3">
-            <input type="checkbox" className="size-5" disabled={!available} checked={available && prefs.data.channels.includes(c)} onChange={(e) => void toggle(c, e.target.checked)} />
-            <span>{CHANNEL_LABELS[c]}{!available && <span className="text-sm text-ink/50"> (add {c === 'EMAIL' ? 'an email address' : 'a phone number'} to use this)</span>}</span>
-          </label>
-        );
-      })}
+    <Panel title="How we contact you">
+      <div>
+        <h3>Always sent</h3>
+        <p>Sign-in codes, payments, and anything that changes your seat.</p>
+      </div>
+      <div>
+        <h3>Everything else</h3>
+        <ul>
+          {(Object.keys(CHANNEL_LABELS) as OptionalChannel[]).map((c) => {
+            const available = data.available.includes(c);
+            const on = available && data.channels.includes(c);
+            return (
+              <li key={c} className="flex min-h-14 items-center justify-between gap-4">
+                <span>{CHANNEL_LABELS[c]}{!available && <span className="tp-soft"> (needs {c === 'EMAIL' ? 'an email address' : 'a phone number'})</span>}</span>
+                <button type="button" role="switch" aria-checked={on} aria-label={CHANNEL_LABELS[c]} disabled={!available} className="tp-switch" onClick={() => void toggle(c, !on)}><span /></button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
       {error && <Notice tone="error">{error}</Notice>}
-    </Card>
+    </Panel>
   );
 }

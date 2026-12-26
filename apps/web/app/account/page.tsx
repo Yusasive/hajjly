@@ -1,494 +1,246 @@
 'use client';
 
-import { COMMUNITY_TAGS, type BookingView, type CommunityTag, type MeResponse } from '@hajjly/shared';
-import { Button, Card, Field, Notice } from '@hajjly/ui';
+import { COMMUNITY_TAGS, type CommunityTag, type DataExportResponse, type MeResponse, type PassportView } from '@hajjly/shared';
+import { Button, Field, Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { AccountSecurity } from '@/components/account-security';
-import { NotificationSettings } from '@/components/notification-settings';
-import { api, ApiClientError } from '@/lib/api';
-import { COMMUNITY_LABELS, formatDate } from '@/lib/format';
-import { homeFor } from '@/lib/routing';
+import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { Avatar } from '@/components/traveller/avatar';
+import { errorText, Facts, fieldErrors, Loading, Panel, Tag } from '@/components/traveller/ui';
+import { api } from '@/lib/api';
+import { COMMUNITY_LABELS, longDate } from '@/lib/format';
 import { meQueryKey, useMe } from '@/lib/session';
+import { messageLink } from '@/lib/traveller';
 
-const CONSENT_LABELS: Record<string, { title: string; desc: string }> = {
-  PRIVACY_NOTICE: { title: 'NDPA Privacy Notice', desc: 'Allows Hajjly to process your booking and travel details.' },
-  DOCUMENT_STORAGE: { title: 'Encrypted Document Storage', desc: 'Allows encrypted storage of passport & visa files, auto-deleted 90 days after return.' },
-  MARKETING: { title: 'Cohort Announcements', desc: 'Optional updates when new seasonal Umrah & Hajj cohorts open.' },
+const CONSENTS: Record<string, string> = {
+  PRIVACY_NOTICE: 'Using your details to run your booking',
+  DOCUMENT_STORAGE: 'Storing your documents, until 90 days after your trip',
+  MARKETING: 'News about new cohorts',
 };
 
-/** Signed-in traveller's Profile: identity, preferences, inline editing, consents, notifications & security. */
 export default function AccountPage() {
-  const router = useRouter();
-  const queryClient = useQueryClient();
   const me = useMe();
+  if (!me.data) return <Loading />;
+  return (
+    <>
+      <PhotoCard user={me.data} />
+      <div className="tp-two" style={{ '--l': '1.45fr' } as React.CSSProperties}>
+        <div>
+          <DetailsForm user={me.data} />
+          <ContactForm user={me.data} />
+        </div>
+        <div>
+          <Panel title="How we reach you">
+            <Facts rows={[['Email', me.data.email ?? 'Not added'], ['WhatsApp', me.data.whatsapp ?? me.data.phone ?? 'Not added']]} />
+            <Link href="/notifications" className="tp-link">Choose what we send you</Link>
+          </Panel>
+          <Passport />
+          <YourData user={me.data} />
+        </div>
+      </div>
+    </>
+  );
+}
 
-  const bookings = useQuery({
-    queryKey: ['bookings'],
-    queryFn: () => api<BookingView[]>('/bookings'),
-    enabled: me.data?.role === 'TRAVELLER',
-  });
+function PhotoCard({ user }: { user: MeResponse }) {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
 
-  const [editing, setEditing] = useState(false);
-  const [firstName, setFirstName] = useState('');
-  const [lastName, setLastName] = useState('');
-  const [profession, setProfession] = useState('');
-  const [city, setCity] = useState('');
-  const [communityTags, setCommunityTags] = useState<CommunityTag[]>([]);
-  const [interestsInput, setInterestsInput] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string>();
-  const [saveSuccess, setSaveSuccess] = useState<string>();
-  const [avatarBusy, setAvatarBusy] = useState(false);
-  const [avatarError, setAvatarError] = useState<string>();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (me.data === null) router.replace('/auth');
-    else if (me.data && me.data.role !== 'TRAVELLER') router.replace(homeFor(me.data));
-  }, [me.data, router]);
-
-  useEffect(() => {
-    if (!me.data) return;
-    setFirstName(me.data.firstName ?? '');
-    setLastName(me.data.lastName ?? '');
-    setProfession(me.data.profession ?? '');
-    setCity(me.data.city ?? '');
-    setCommunityTags((me.data.communityTags ?? []).filter((t): t is CommunityTag => (COMMUNITY_TAGS as readonly string[]).includes(t)));
-    setInterestsInput((me.data.interests ?? []).join(', '));
-  }, [me.data]);
-
-  if (!me.data) return null;
-
-  const user = me.data;
-  const fullName = [user.firstName, user.lastName].filter(Boolean).join(' ') || 'Traveller';
-  const initials =
-    fullName
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((s) => s[0]?.toUpperCase() ?? '')
-      .join('') || 'TR';
-
-  const completenessChecks = [
-    !!user.emailVerified,
-    !!(user.firstName && user.lastName),
-    !!user.city,
-    !!user.profession,
-    (user.communityTags?.length ?? 0) > 0,
-    !!user.onboardedAt,
-  ];
-  const completenessPct = Math.round((completenessChecks.filter(Boolean).length / completenessChecks.length) * 100);
-
-  const activeBookingsCount = (bookings.data ?? []).filter(
-    (b) => b.status === 'PAID' || b.status === 'HELD' || b.status === 'PENDING_APPROVAL',
-  ).length;
-  const totalBookingsCount = bookings.data?.length ?? 0;
-
-  const toggleCommunity = (tag: CommunityTag) => {
-    setCommunityTags((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : prev.length < 5 ? [...prev, tag] : prev,
-    );
-  };
-
-  const handleSave = async (e: FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setSaveError(undefined);
-    setSaveSuccess(undefined);
+  const save = async (photo: () => Promise<string | null>) => {
+    setBusy(true);
+    setError(undefined);
     try {
-      const interests = interestsInput
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 10);
-      const updated = await api<MeResponse>('/me', {
-        method: 'PATCH',
-        body: {
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          profession: profession.trim() || undefined,
-          city: city.trim() || undefined,
-          communityTags,
-          interests,
-        },
-      });
-      queryClient.setQueryData(meQueryKey, updated);
-      setEditing(false);
-      setSaveSuccess('Your profile has been updated.');
+      queryClient.setQueryData(meQueryKey, await api<MeResponse>('/me/avatar', { method: 'PATCH', body: { avatarUrl: await photo() } }));
     } catch (err) {
-      setSaveError(err instanceof ApiClientError ? err.message : 'Could not save profile changes.');
+      setError(errorText(err, 'We couldn’t save that photo. Try another one.'));
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
-
-  const handleAvatarFile = async (e: ChangeEvent<HTMLInputElement>) => {
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setAvatarError(undefined);
-    setSaveSuccess(undefined);
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setAvatarError('Choose a JPEG, PNG, or WebP image.');
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setAvatarError('Image must be under 10 MB.');
-      return;
-    }
-
-    setAvatarBusy(true);
-    try {
-      const dataUrl = await resizeAvatarToDataUrl(file);
-      const updated = await api<MeResponse>('/me/avatar', {
-        method: 'PATCH',
-        body: { avatarUrl: dataUrl },
-      });
-      queryClient.setQueryData(meQueryKey, updated);
-      setSaveSuccess('Profile photo updated.');
-    } catch (err) {
-      setAvatarError(err instanceof ApiClientError ? err.message : 'Could not upload profile photo.');
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
-
-  const removeAvatar = async () => {
-    setAvatarBusy(true);
-    setAvatarError(undefined);
-    setSaveSuccess(undefined);
-    try {
-      const updated = await api<MeResponse>('/me/avatar', {
-        method: 'PATCH',
-        body: { avatarUrl: null },
-      });
-      queryClient.setQueryData(meQueryKey, updated);
-      setSaveSuccess('Profile photo removed.');
-    } catch (err) {
-      setAvatarError(err instanceof ApiClientError ? err.message : 'Could not remove profile photo.');
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
-
-  const signOut = async () => {
-    await api('/auth/logout', { method: 'POST' });
-    queryClient.setQueryData(meQueryKey, null);
-    router.replace('/');
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) return setError('Choose a JPEG, PNG or WebP image.');
+    if (file.size > 10 * 1024 * 1024) return setError('Choose an image under 10 MB.');
+    void save(() => resizeAvatarToDataUrl(file));
   };
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6">
-      {/* Header & Hero Summary Card */}
-      <Card className="flex flex-col gap-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="flex flex-col items-center gap-1.5">
-              <div className="relative flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#0d6b47] text-xl font-bold text-white shadow-xs">
-                {user.avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={user.avatarUrl} alt={fullName} className="size-full object-cover" />
-                ) : (
-                  initials
-                )}
-              </div>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="sr-only"
-                onChange={handleAvatarFile}
-              />
-              <div className="flex items-center gap-2 text-[11px] font-semibold">
-                <button
-                  type="button"
-                  disabled={avatarBusy}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="text-[#0d6b47] hover:underline disabled:opacity-50"
-                >
-                  {avatarBusy ? 'Saving…' : user.avatarUrl ? 'Change' : 'Upload photo'}
-                </button>
-                {user.avatarUrl && !avatarBusy && (
-                  <button type="button" onClick={removeAvatar} className="text-[#52645d] hover:text-[#a32620] hover:underline">
-                    Remove
-                  </button>
-                )}
-              </div>
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-serif text-2xl font-semibold text-[#11241c]">{fullName}</h1>
-                <span className="rounded-full bg-[#eaf6f0] px-2.5 py-0.5 text-[11px] font-semibold text-[#0d6b47]">
-                  Traveller
-                </span>
-              </div>
-              <p className="mt-0.5 text-sm text-[#52645d]">
-                {[user.profession, user.city].filter(Boolean).join(' · ') || user.email || 'Add your profession and city'}
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold ${
-                    user.emailVerified ? 'bg-[#eaf6f0] text-[#0d6b47]' : 'bg-[#fff6e5] text-[#8a5200]'
-                  }`}
-                >
-                  {user.emailVerified ? '✓ Email verified' : 'Email unverified'}
-                </span>
-                {user.onboardedAt ? (
-                  <span className="rounded-full bg-[#f2f5f3] px-2.5 py-0.5 font-medium text-[#52645d]">
-                    Onboarded {formatDate(user.onboardedAt)}
-                  </span>
-                ) : (
-                  <Link
-                    href="/onboarding"
-                    className="rounded-full bg-[#fff6e5] px-2.5 py-0.5 font-semibold text-[#8a5200] hover:underline"
-                  >
-                    Complete onboarding →
-                  </Link>
-                )}
-              </div>
-            </div>
+    <section className="tp-card">
+      <div className="flex flex-wrap items-center gap-7">
+        <Avatar user={user} size={144} />
+        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-3">
+          <h2>{[user.firstName, user.lastName].filter(Boolean).join(' ') || 'Add your name'}</h2>
+          <p className="tp-soft">This photo is separate from the passport photograph we use for your visa, and you don’t have to add one.</p>
+          <div className="tp-row">
+            <label className="tp-b tp-pale tp-file">
+              {busy ? 'Saving…' : user.avatarUrl ? 'Change photo' : 'Add a photo'}
+              <input type="file" accept="image/jpeg,image/png,image/webp" aria-label={user.avatarUrl ? 'Change photo' : 'Add a photo'} disabled={busy} onChange={pick} />
+            </label>
+            {user.avatarUrl && !busy && <button type="button" className="tp-link" onClick={() => void save(async () => null)}>Remove</button>}
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              className="min-h-10 px-4 text-sm"
-              onClick={() => {
-                setEditing((v) => !v);
-                setSaveError(undefined);
-                setSaveSuccess(undefined);
-              }}
-            >
-              {editing ? 'Cancel edit' : 'Edit profile'}
-            </Button>
-            <Button variant="ghost" className="min-h-10 px-3 text-sm" onClick={signOut}>
-              Sign out
-            </Button>
-          </div>
+          {error && <Notice tone="error">{error}</Notice>}
         </div>
+      </div>
+    </section>
+  );
+}
 
-        {/* Profile Stats Strip */}
-        <div className="grid gap-3 border-t border-[#eef2ef] pt-4 sm:grid-cols-3">
-          <div className="rounded-xl bg-[#f7faf8] px-4 py-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#52645d]">Profile completeness</p>
-            <div className="mt-1 flex items-baseline justify-between">
-              <span className="text-lg font-bold text-[#11241c]">{completenessPct}%</span>
-              <span className="text-xs text-[#52645d]">{completenessChecks.filter(Boolean).length}/6 fields</span>
-            </div>
-            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[#e3ebe6]">
-              <div className="h-full rounded-full bg-[#0d6b47]" style={{ width: `${completenessPct}%` }} />
-            </div>
-          </div>
+function DetailsForm({ user }: { user: MeResponse }) {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState({ firstName: user.firstName ?? '', lastName: user.lastName ?? '', profession: user.profession ?? '', city: user.city ?? '', interests: (user.interests ?? []).join(', ') });
+  const [tags, setTags] = useState<CommunityTag[]>(() => COMMUNITY_TAGS.filter((t) => user.communityTags?.includes(t)));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [result, setResult] = useState<{ tone: 'success' | 'error'; text: string }>();
+  const [busy, setBusy] = useState(false);
 
-          <div className="rounded-xl bg-[#f7faf8] px-4 py-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#52645d]">Active bookings</p>
-            <p className="mt-1 text-lg font-bold text-[#11241c]">{activeBookingsCount}</p>
-            <p className="text-xs text-[#52645d]">{totalBookingsCount} total journey {totalBookingsCount === 1 ? 'record' : 'records'}</p>
-          </div>
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrors({});
+    setResult(undefined);
+    try {
+      const body = { ...form, communityTags: tags, interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 10) };
+      queryClient.setQueryData(meQueryKey, await api<MeResponse>('/me', { method: 'PATCH', body }));
+      setResult({ tone: 'success', text: 'Saved.' });
+    } catch (err) {
+      const fields = fieldErrors(err);
+      if (fields) setErrors(fields);
+      else setResult({ tone: 'error', text: errorText(err, 'We couldn’t save your changes.') });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const field = (name: keyof typeof form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> & { hint?: string } = {}) => (
+    <Field label={label} value={form[name]} error={errors[name]} onChange={(e) => setForm({ ...form, [name]: e.target.value })} {...props} />
+  );
 
-          <div className="rounded-xl bg-[#f7faf8] px-4 py-3">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[#52645d]">Communities</p>
-            <p className="mt-1 text-lg font-bold text-[#11241c]">{user.communityTags?.length ?? 0}</p>
-            <p className="text-xs text-[#52645d]">Used to highlight matching cohorts</p>
-          </div>
-        </div>
-      </Card>
-
-      {avatarError && <Notice tone="error">{avatarError}</Notice>}
-      {saveSuccess && <Notice tone="success">{saveSuccess}</Notice>}
-
-      {/* Personal & Community Details (View or Inline Edit) */}
-      <Card className="flex flex-col gap-5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h2 className="font-sans text-lg font-semibold text-[#11241c]">Personal &amp; travel details</h2>
-            <p className="text-xs text-[#52645d]">Used for booking forms, cohort matching, and operator coordination.</p>
-          </div>
-          {!editing && (
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              className="text-xs font-semibold text-[#0d6b47] hover:underline"
-            >
-              Edit details
-            </button>
-          )}
-        </div>
-
-        {editing ? (
-          <form onSubmit={handleSave} className="flex flex-col gap-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="First name" required value={firstName} onChange={(e) => setFirstName(e.target.value)} />
-              <Field label="Last name" required value={lastName} onChange={(e) => setLastName(e.target.value)} />
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field
-                label="Profession"
-                placeholder="e.g. Software Engineer, Doctor, Entrepreneur"
-                value={profession}
-                onChange={(e) => setProfession(e.target.value)}
-              />
-              <Field
-                label="City"
-                placeholder="e.g. Lagos, Abuja, Kano, Port Harcourt"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-              />
-            </div>
-
-            <div>
-              <p className="text-sm font-medium text-[#11241c]">Preferred communities (up to 5)</p>
-              <p className="mt-0.5 text-xs text-[#52645d]">Select the peer groups you would enjoy travelling with.</p>
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {COMMUNITY_TAGS.map((tag) => {
-                  const selected = communityTags.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => toggleCommunity(tag)}
-                      aria-pressed={selected}
-                      className={`min-h-9 rounded-full px-3.5 text-xs font-semibold transition-colors ${
-                        selected
-                          ? 'bg-[#0d6b47] text-white'
-                          : 'border border-[#dce5df] bg-white text-[#2f443a] hover:bg-[#f4f8f5]'
-                      }`}
-                    >
-                      {selected ? '✓ ' : ''}
-                      {COMMUNITY_LABELS[tag]}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <Field
-              label="Pilgrimage interests"
-              hint="Comma-separated (e.g. Guided lectures, Madinah first, Direct flights)"
-              value={interestsInput}
-              onChange={(e) => setInterestsInput(e.target.value)}
-            />
-
-            {saveError && <Notice tone="error">{saveError}</Notice>}
-
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Button type="submit" loading={saving} className="min-h-10 px-5 text-sm">
-                Save changes
-              </Button>
-              <Button type="button" variant="secondary" className="min-h-10 px-4 text-sm" onClick={() => setEditing(false)}>
-                Cancel
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-xs font-semibold uppercase tracking-wider text-[#52645d]">Full name</dt>
-              <dd className="mt-1 font-medium text-[#11241c]">{fullName}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold uppercase tracking-wider text-[#52645d]">Email address</dt>
-              <dd className="mt-1 font-medium text-[#11241c]">{user.email ?? '—'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold uppercase tracking-wider text-[#52645d]">Phone number</dt>
-              <dd className="mt-1 font-medium text-[#11241c]">
-                {user.phone ?? 'Not added yet'}
-                {user.phone && user.phoneVerified && (
-                  <span className="ml-2 text-xs font-semibold text-[#0d6b47]">Verified</span>
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold uppercase tracking-wider text-[#52645d]">Profession</dt>
-              <dd className="mt-1 font-medium text-[#11241c]">{user.profession || 'Not set'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold uppercase tracking-wider text-[#52645d]">City</dt>
-              <dd className="mt-1 font-medium text-[#11241c]">{user.city || 'Not set'}</dd>
-            </div>
-            <div>
-              <dt className="text-xs font-semibold uppercase tracking-wider text-[#52645d]">Account ID</dt>
-              <dd className="mt-1 font-mono text-xs text-[#52645d]">{user.id}</dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-xs font-semibold uppercase tracking-wider text-[#52645d]">Preferred communities</dt>
-              <dd className="mt-2 flex flex-wrap gap-1.5">
-                {user.communityTags?.length ? (
-                  user.communityTags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-full bg-[#eaf6f0] px-3 py-1 text-xs font-semibold text-[#0d6b47]"
-                    >
-                      {COMMUNITY_LABELS[tag]}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-xs text-[#52645d]">No communities selected yet.</span>
-                )}
-              </dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-xs font-semibold uppercase tracking-wider text-[#52645d]">Pilgrimage interests</dt>
-              <dd className="mt-2 flex flex-wrap gap-1.5">
-                {user.interests?.length ? (
-                  user.interests.map((interest) => (
-                    <span
-                      key={interest}
-                      className="rounded-full border border-[#dce5df] bg-[#f7faf8] px-3 py-1 text-xs font-medium text-[#2f443a]"
-                    >
-                      {interest}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-xs text-[#52645d]">No interests listed yet.</span>
-                )}
-              </dd>
-            </div>
-          </dl>
-        )}
-      </Card>
-
-      {/* Consents & Privacy Summary */}
-      <Card className="flex flex-col gap-4">
-        <div>
-          <h2 className="font-sans text-lg font-semibold text-[#11241c]">Consents &amp; NDPA records</h2>
-          <p className="text-xs text-[#52645d]">Your recorded data-processing consents under the Nigeria Data Protection Act.</p>
-        </div>
-        {user.consents.length === 0 ? (
-          <p className="text-xs text-[#52645d]">No consents recorded yet. Complete onboarding before booking a cohort.</p>
-        ) : (
-          <ul className="divide-y divide-[#eef2ef]">
-            {user.consents.map((c) => {
-              const meta = CONSENT_LABELS[c.type] ?? { title: c.type, desc: '' };
-              return (
-                <li key={c.type} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                  <div>
-                    <p className="text-sm font-medium text-[#11241c]">
-                      {meta.title} <span className="text-xs font-normal text-[#52645d]">(v{c.version})</span>
-                    </p>
-                    {meta.desc && <p className="text-xs text-[#52645d]">{meta.desc}</p>}
-                  </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                      c.granted ? 'bg-[#eaf6f0] text-[#0d6b47]' : 'bg-[#f3f5f4] text-[#52645d]'
-                    }`}
-                  >
-                    {c.granted ? 'Granted' : 'Declined'}
-                  </span>
-                </li>
-              );
+  return (
+    <Panel title="About you">
+      <form onSubmit={save} className="grid gap-5 sm:grid-cols-2">
+        {field('firstName', 'First name', { required: true, autoComplete: 'given-name' })}
+        {field('lastName', 'Last name', { required: true, autoComplete: 'family-name' })}
+        {field('profession', 'What you do')}
+        {field('city', 'City', { autoComplete: 'address-level2' })}
+        <div className="sm:col-span-2">{field('interests', 'Interests', { hint: 'Separate them with commas.' })}</div>
+        <div className="flex flex-col gap-3 sm:col-span-2" role="group" aria-labelledby="groups-label">
+          <span id="groups-label" className="font-semibold">Who you’d like to travel with (up to 5)</span>
+          <div className="tp-pills">
+            {COMMUNITY_TAGS.map((tag) => {
+              const on = tags.includes(tag);
+              return <button key={tag} type="button" aria-pressed={on} disabled={!on && tags.length >= 5} onClick={() => setTags(on ? tags.filter((t) => t !== tag) : [...tags, tag])}>{COMMUNITY_LABELS[tag]}</button>;
             })}
-          </ul>
-        )}
-      </Card>
+          </div>
+        </div>
+        {result && <div className="sm:col-span-2"><Notice tone={result.tone}>{result.text}</Notice></div>}
+        <Button type="submit" loading={busy}>Save changes</Button>
+      </form>
+    </Panel>
+  );
+}
 
-      {/* Notification Preferences & Account Security */}
-      <NotificationSettings />
-      <AccountSecurity />
-    </div>
+/** Private, so it is kept apart from the parts of a profile other people see. */
+function ContactForm({ user }: { user: MeResponse }) {
+  const queryClient = useQueryClient();
+  const k = user.nextOfKin;
+  const [form, setForm] = useState({ whatsapp: user.whatsapp ?? '', fullName: k?.fullName ?? '', relationship: k?.relationship ?? '', phone: k?.phone ?? '' });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [result, setResult] = useState<{ tone: 'success' | 'error'; text: string }>();
+  const [busy, setBusy] = useState(false);
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErrors({});
+    setResult(undefined);
+    const { whatsapp, ...kin } = form;
+    const any = Object.values(kin).some((v) => v.trim());
+    try {
+      queryClient.setQueryData(meQueryKey, await api<MeResponse>('/me/details', { method: 'PATCH', body: { whatsapp, nextOfKin: any ? { ...(k ?? {}), ...kin } : null } }));
+      setResult({ tone: 'success', text: 'Saved.' });
+    } catch (err) {
+      const fields = fieldErrors(err);
+      if (fields) setErrors(Object.fromEntries(Object.entries(fields).map(([name, v]) => [name.replace('nextOfKin.', ''), v])));
+      else setResult({ tone: 'error', text: errorText(err, 'We couldn’t save your changes.') });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const field = (name: keyof typeof form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> & { hint?: string } = {}) => <Field label={label} value={form[name]} error={errors[name]} onChange={(e) => setForm({ ...form, [name]: e.target.value })} {...props} />;
+  return (
+    <Panel title="Next of kin">
+      <form onSubmit={save} className="grid gap-5 sm:grid-cols-2" noValidate>
+        <p className="sm:col-span-2">Who we call if something happens on the trip. Only Hajjly and your operator can see this.</p>
+        {field('fullName', 'Full name', { autoComplete: 'off' })}
+        {field('relationship', 'Relationship')}
+        {field('phone', 'Phone number', { type: 'tel', placeholder: '+234 803 000 0000' })}
+        <div className="sm:col-span-2">{field('whatsapp', 'Your WhatsApp number', { type: 'tel', placeholder: '+234 803 000 0000', hint: 'We use your number for the trip and the cohort group, never for signing in.' })}</div>
+        {errors.nextOfKin && <p className="tp-error sm:col-span-2">{errors.nextOfKin}</p>}
+        {result && <div className="sm:col-span-2"><Notice tone={result.tone}>{result.text}</Notice></div>}
+        <Button type="submit" loading={busy}>Save changes</Button>
+      </form>
+    </Panel>
+  );
+}
+
+function Passport() {
+  const passport = useQuery({ queryKey: ['me', 'passport'], queryFn: () => api<{ passport: PassportView | null }>('/me/passport') }).data?.passport;
+  if (passport === undefined) return null;
+  return (
+    <Panel title="From your passport">
+      {passport ? (
+        <>
+          <Facts rows={[['Full name', passport.fullName], ['Date of birth', longDate(passport.dateOfBirth)], ['Nationality', passport.nationality], ['Passport number', `•••••• ${passport.numberEnding}`], ['Expires', longDate(passport.expiresOn)]]} />
+          <p>These come from the passport we approved, so you can’t type over them. If something changed, message us.</p>
+          <Link href={messageLink('documents')} className="tp-link">Message us</Link>
+        </>
+      ) : (
+        <>
+          <p>These fill in by themselves once we’ve approved your passport.</p>
+          <Link href="/bookings" className="tp-link">Go to my trip</Link>
+        </>
+      )}
+    </Panel>
+  );
+}
+
+function YourData({ user }: { user: MeResponse }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const download = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const data = await api<DataExportResponse>('/me/export');
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `hajjly-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (err) {
+      setError(errorText(err, 'We couldn’t prepare your data.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel title="Your data">
+      {user.consents.length > 0 ? (
+        <>
+          <p>What you’ve agreed to:</p>
+          <ul className="tp-list">
+            {user.consents.map((c) => <li key={c.type} className="tp-item"><span>{CONSENTS[c.type] ?? c.type}</span><Tag tone={c.granted ? 'good' : undefined}>{c.granted ? 'Yes' : 'No'}</Tag></li>)}
+          </ul>
+        </>
+      ) : (
+        !user.onboardedAt && <p>Finish <Link href="/onboarding" className="font-semibold underline">setting up your account</Link> before you book.</p>
+      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      <Button loading={busy} className="tp-pale" onClick={download}>Download my data</Button>
+      <p>Want to close your account? <Link href={messageLink('data')} className="font-semibold underline">Message us</Link>.</p>
+    </Panel>
   );
 }
 

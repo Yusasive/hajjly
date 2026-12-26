@@ -86,7 +86,7 @@ describe('route access policy', () => {
 
   it('admin-only namespaces and sensitive mutations restrict access strictly to ADMIN', () => {
     const strictAdminPrefixes = ['staff/staff-users', 'staff/templates'];
-    const adminMutatePrefixes = ['staff/operators', 'staff/reconciliation'];
+    const adminMutatePrefixes = ['staff/operators', 'staff/reconciliation', 'staff/batches'];
     const violations = routes
       .filter((r) => {
         if (strictAdminPrefixes.some((p) => r.path === p || r.path.startsWith(`${p}/`))) return true;

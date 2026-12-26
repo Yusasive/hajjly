@@ -1,5 +1,5 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
-import type { Payment, Prisma, Refund } from '@prisma/client';
+import type { Payment, Prisma } from '@prisma/client';
 import {
   calculateRefund,
   LIVE_REFUND_STATUSES,
@@ -19,7 +19,7 @@ import { APP_CONFIG, AppConfig } from '../../platform/config/config';
 import { ApiError } from '../../platform/http/api-error';
 import { OutboxService } from '../../platform/outbox/outbox.service';
 import { PrismaService, type Tx } from '../../platform/prisma/prisma.service';
-import { BookingsService, type BookingFileContext } from '../booking';
+import { BookingsService, isRefundable, mayAct, type BookingFileContext } from '../booking';
 import type { AuthUser } from '../identity';
 import { RefundStateMachine } from './refund.state-machine';
 
@@ -29,8 +29,33 @@ const NOTE_PATTERN = /^hajjly-refund:([0-9a-f-]{36})$/;
 /** PROCESSING refunds older than this are checked with the provider. */
 export const STALE_REFUND_MS = 30 * 60_000;
 
-type RefundRow = Refund & { payment: { method: string }; booking: { reference: string; userId: string; user: { firstName: string | null; lastName: string | null }; cohort: { title: string } } };
+/** A payment and how much of it has already been refunded (or is on its way). */
+type PaidPart = { payment: Payment; refundedMinor: bigint };
+type RefundRow = Prisma.RefundGetPayload<object> & { payment: { method: string }; booking: { reference: string; userId: string; user: { firstName: string | null; lastName: string | null }; cohort: { title: string } } };
 const viewInclude = { payment: { select: { method: true } }, booking: { select: { reference: true, userId: true, user: { select: { firstName: true, lastName: true } }, cohort: { select: { title: true } } } } } satisfies Prisma.RefundInclude;
+
+/** Why this traveller's money goes back when they are the one asking. */
+const causeFor = (b: Pick<BookingFileContext, 'operatorDecision' | 'cancelReason' | 'status' | 'currentStage'>): RefundCause =>
+  b.operatorDecision === 'REJECTED' ? 'OPERATOR_REJECTED' : b.status === 'TRANSFERRED' && b.cancelReason === 'COHORT_CANCELLED' ? 'COHORT_CANCELLED' : b.currentStage === 'VISA_REFUSED' ? 'VISA_REFUSED' : 'TRAVELLER';
+
+/**
+ * How much of a refund goes back to each payment. The latest payment first, unless family or
+ * friends paid part of the seat: then everyone gets their share, in proportion to what they paid.
+ */
+export function allocate(paid: PaidPart[], total: bigint): Map<string, bigint> {
+  const out = new Map<string, bigint>();
+  const room = (p: PaidPart) => p.payment.amountMinor - p.refundedMinor - (out.get(p.payment.id) ?? 0n);
+  const all = paid.reduce((a, p) => a + room(p), 0n);
+  if (all > 0n && paid.some((p) => p.payment.linkId)) for (const p of paid) out.set(p.payment.id, (room(p) * (total < all ? total : all)) / all);
+  let left = total - [...out.values()].reduce((a, v) => a + v, 0n);
+  for (const p of paid) {
+    const more = room(p) < left ? room(p) : left;
+    if (more <= 0n) continue;
+    out.set(p.payment.id, (out.get(p.payment.id) ?? 0n) + more);
+    left -= more;
+  }
+  return out;
+}
 
 /**
  * P-06, A-07, TRD 7.6: quote, cancel and refund, four-eyes approval, execution
@@ -55,17 +80,49 @@ export class RefundsService {
   async quote(bookingId: string, cause: RefundCause, operatorCostsMinor?: bigint, at = new Date()): Promise<RefundQuote> {
     const booking = await this.bookings.fileContext(bookingId);
     if (!booking) throw ApiError.notFound('Booking not found.');
-    const payment = await this.paymentFor(this.prisma, bookingId);
-    const calculation = await this.calculate(this.prisma, booking, payment, cause, operatorCostsMinor, at);
-    return { bookingId, paid: toMoney(payment.amountMinor, payment.currency), calculation, needsSecondApproval: this.fourEyes(BigInt(calculation.amountMinor), calculation) };
+    const paid = await this.paidFor(this.prisma, bookingId);
+    const calculation = this.calculate(booking, paid, cause, operatorCostsMinor, at);
+    const sum = (f: (p: PaidPart) => bigint) => toMoney(paid.reduce((a, p) => a + f(p), 0n), booking.currency);
+    return { bookingId, paid: sum((p) => p.payment.amountMinor - p.refundedMinor), calculation, needsSecondApproval: this.fourEyes(calculation), charges: sum((p) => p.payment.chargeMinor) };
   }
 
   /** T-12 (P1): what the traveller would get back if they cancelled now. */
   async quoteForTraveller(userId: string, bookingId: string): Promise<RefundQuote> {
     const booking = await this.bookings.fileContext(bookingId);
-    if (!booking || booking.userId !== userId) throw ApiError.notFound('Booking not found.');
-    if (booking.status !== 'PAID') throw new ApiError('CONFLICT', 'Refund quotes are for paid bookings.', HttpStatus.CONFLICT);
-    return this.quote(bookingId, 'TRAVELLER');
+    if (!booking || !mayAct(booking, userId)) throw ApiError.notFound('Booking not found.');
+    if (!isRefundable(booking)) throw new ApiError('CONFLICT', 'Refund quotes are for paid bookings.', HttpStatus.CONFLICT);
+    return this.quote(bookingId, causeFor(booking), booking.visaCostMinor);
+  }
+
+  /**
+   * T-12: the traveller cancels their own seat after seeing the refund. If the figure has changed
+   * since (a day passed a boundary in the schedule), they are asked again. An admin still approves the refund.
+   */
+  async cancelForTraveller(userId: string, bookingId: string, expectedRefundMinor: bigint): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const locked = await this.bookings.lockForPayment(tx, bookingId);
+      if (!mayAct(locked, userId)) throw ApiError.notFound('Booking not found.');
+      if (!isRefundable(locked)) throw new ApiError('CONFLICT', 'This seat is not active, so it can’t be cancelled.', HttpStatus.CONFLICT, { status: locked.status });
+      const booking = (await this.bookings.fileContext(bookingId, tx))!;
+      const paid = await this.paidFor(tx, bookingId);
+      const calc = this.calculate(booking, paid, causeFor(booking), booking.visaCostMinor);
+      if (BigInt(calc.amountMinor) !== expectedRefundMinor) {
+        throw new ApiError('CONFLICT', 'Your refund has changed since you opened this page. Please check the new amount.', HttpStatus.CONFLICT, { amountMinor: calc.amountMinor });
+      }
+      await this.bookings.cancelPaidForRefund(tx, bookingId, calc.cause === 'COHORT_CANCELLED' ? 'COHORT_CANCELLED' : calc.cause === 'VISA_REFUSED' ? 'VISA_REFUSED' : 'TRAVELLER_CANCELLED');
+      await this.createAll(tx, { bookingId, paid, calc, reason: calc.cause === 'COHORT_CANCELLED' ? 'Cohort cancelled: the traveller chose a refund' : calc.cause === 'VISA_REFUSED' ? 'Visa refused: the traveller chose a refund' : 'Cancelled by the traveller', initiator: null });
+    });
+  }
+
+  /** After a confirmed move to a cheaper trip: the difference goes back. Safe to repeat. */
+  async refundDifference(bookingId: string): Promise<string[]> {
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await this.bookings.lockForPayment(tx, bookingId);
+      if (locked.status !== 'PAID' || !locked.moveConfirmedAt) return [];
+      const booking = (await this.bookings.fileContext(bookingId, tx))!;
+      const paid = await this.paidFor(tx, bookingId);
+      return this.createAll(tx, { bookingId, paid, calc: this.calculate(booking, paid, 'PRICE_DIFFERENCE'), reason: 'The new trip costs less', initiator: null });
+    });
   }
 
   // ------------------------------------------------------------ Staff (A-07, P-06)
@@ -76,9 +133,9 @@ export class RefundsService {
    * agents only request. A zero refund still cancels the booking.
    */
   async cancelAndRefund(actor: AuthUser, bookingId: string, input: InitiateRefund): Promise<{ bookingStatus: string; refund: RefundView | null }> {
-    const refundId = await this.prisma.$transaction(async (tx) => {
+    const [refundId] = await this.prisma.$transaction(async (tx) => {
       const locked = await this.bookings.lockForPayment(tx, bookingId);
-      if (locked.status !== 'PAID') throw new ApiError('CONFLICT', 'Only a paid booking can be cancelled with a refund.', HttpStatus.CONFLICT, { status: locked.status });
+      if (!isRefundable(locked)) throw new ApiError('CONFLICT', 'Only a paid booking can be cancelled with a refund.', HttpStatus.CONFLICT, { status: locked.status });
       if (input.cause === 'OPERATOR_REJECTED' && locked.operatorDecision !== 'REJECTED') {
         throw new ApiError('CONFLICT', 'The operator has not rejected this booking.', HttpStatus.CONFLICT);
       }
@@ -86,14 +143,10 @@ export class RefundsService {
         throw new ApiError('VALIDATION_FAILED', 'Operator costs apply to visa refusals only.', HttpStatus.BAD_REQUEST, { fields: { operatorCostsMinor: ['Only for a refused visa'] } });
       }
       const booking = (await this.bookings.fileContext(bookingId, tx))!;
-      const payment = await this.paymentFor(tx, bookingId);
-      const calc = await this.calculate(tx, booking, payment, input.cause, input.operatorCostsMinor ? BigInt(input.operatorCostsMinor) : undefined);
+      const paid = await this.paidFor(tx, bookingId);
+      const calc = this.calculate(booking, paid, input.cause, input.operatorCostsMinor ? BigInt(input.operatorCostsMinor) : undefined);
       await this.bookings.cancelPaidForRefund(tx, bookingId, `${input.cause}: ${input.note}`);
-      if (calc.amountMinor === '0') {
-        await this.audit.record(tx, { action: 'REFUND_NOT_DUE', entityType: 'Booking', entityId: bookingId, after: { calculation: calc } });
-        return null;
-      }
-      return (await this.create(tx, { bookingId, payment, calc, reason: input.note, initiator: actor })).id;
+      return this.createAll(tx, { bookingId, paid, calc, reason: input.note, initiator: actor });
     });
     const booking = await this.bookings.fileContext(bookingId);
     return { bookingStatus: booking!.status, refund: refundId ? await this.view(refundId) : null };
@@ -104,7 +157,7 @@ export class RefundsService {
     await this.prisma.$transaction(async (tx) => {
       const r = await this.states.lock(tx, refundId);
       if (r.status !== 'REQUESTED') throw new ApiError('CONFLICT', 'Only a requested refund can be approved.', HttpStatus.CONFLICT, { status: r.status });
-      if (r.initiatedById === admin.id && this.fourEyes(r.amountMinor, r.calculation as unknown as RefundCalculation)) {
+      if (r.initiatedById === admin.id && this.fourEyes(r.calculation as unknown as RefundCalculation)) {
         throw new ApiError('FORBIDDEN', 'A second admin must approve this refund.', HttpStatus.FORBIDDEN);
       }
       await this.states.transition(tx, refundId, 'APPROVED', { approvedById: admin.id }, note);
@@ -171,7 +224,7 @@ export class RefundsService {
 
   async listForTraveller(userId: string, bookingId: string): Promise<TravellerRefundView[]> {
     const booking = await this.bookings.fileContext(bookingId);
-    if (!booking || booking.userId !== userId) throw ApiError.notFound('Booking not found.');
+    if (!booking || !mayAct(booking, userId)) throw ApiError.notFound('Booking not found.');
     const rows = await this.prisma.refund.findMany({ where: { bookingId, status: { not: 'REJECTED' } }, orderBy: { createdAt: 'asc' } });
     return rows.map((r) => ({
       id: r.id,
@@ -186,8 +239,8 @@ export class RefundsService {
   // ------------------------------------------------------------ Worker
 
   /**
-   * TRD 5.2: cohort.cancelled. Cancels every active booking and refunds each
-   * paid one in full. Idempotent: bookings already cancelled and refunds
+   * TRD 5.2: cohort.cancelled. Cancels every active booking. Travellers who have paid choose
+   * another trip or a full refund (see refundUnanswered). Idempotent: bookings already cancelled and refunds
    * already created are skipped, so a redelivered event changes nothing.
    */
   async handleCohortCancelled(cohortId: string, actorId: string | null): Promise<{ cancelled: number; refunds: number }> {
@@ -196,22 +249,40 @@ export class RefundsService {
     let refunds = 0;
     for (const bookingId of await this.bookings.idsForCohort(cohortId)) {
       await this.prisma.$transaction(async (tx) => {
-        const before = await this.bookings.cancelForCohort(tx, bookingId);
+        const paid = await this.paidFor(tx, bookingId, false);
+        const before = await this.bookings.cancelForCohort(tx, bookingId, paid.length > 0);
+        const after = await this.bookings.lockForPayment(tx, bookingId);
         if (before === 'PENDING_APPROVAL' || before === 'HELD' || before === 'PAID') cancelled++;
-        const paidSuccess = await tx.payment.count({ where: { bookingId, status: 'SUCCESS' } });
-        if (!paidSuccess) return;
+        if (after.status === 'TRANSFERRED') return; // waiting for their choice, or the seat and everything paid for it is in another cohort
+        if (!paid.length) return;
         const existing = await tx.refund.findMany({ where: { bookingId, status: { in: [...LIVE_REFUND_STATUSES] } } });
         if (existing.some((r) => (r.calculation as unknown as RefundCalculation).cause === 'COHORT_CANCELLED')) return;
         const booking = (await this.bookings.fileContext(bookingId, tx))!;
-        const payment = await this.paymentFor(tx, bookingId);
-        const calc = await this.calculate(tx, booking, payment, 'COHORT_CANCELLED');
+        const calc = this.calculate(booking, paid, 'COHORT_CANCELLED');
         if (calc.amountMinor === '0') return;
-        await this.create(tx, { bookingId, payment, calc, reason: 'Cohort cancelled', initiator: initiator ? { id: initiator.id, role: initiator.role } : null });
+        await this.createAll(tx, { bookingId, paid, calc, reason: 'Cohort cancelled', initiator: initiator ? { id: initiator.id, role: initiator.role } : null });
         refunds++;
       });
     }
     if (refunds) this.logger.log({ cohortId, cancelled, refunds }, 'Cohort cancellation processed');
     return { cancelled, refunds };
+  }
+
+  /** Nobody waits forever for their money: a cancelled trip with no choice made in time is refunded in full. */
+  async refundUnanswered(now = new Date()): Promise<number> {
+    let refunded = 0;
+    for (const bookingId of await this.bookings.choicesOverdue(now)) {
+      await this.prisma.$transaction(async (tx) => {
+        const locked = await this.bookings.lockForPayment(tx, bookingId);
+        if (locked.status !== 'TRANSFERRED' || locked.transferredToId || !locked.choiceDueAt || locked.choiceDueAt >= now) return;
+        const booking = (await this.bookings.fileContext(bookingId, tx))!;
+        const paid = await this.paidFor(tx, bookingId);
+        await this.bookings.cancelPaidForRefund(tx, bookingId, 'COHORT_CANCELLED');
+        await this.createAll(tx, { bookingId, paid, calc: this.calculate(booking, paid, 'COHORT_CANCELLED'), reason: 'Cohort cancelled, no choice made in time', initiator: null });
+        refunded++;
+      });
+    }
+    return refunded;
   }
 
   /**
@@ -319,49 +390,68 @@ export class RefundsService {
     return 'PROCESSING';
   }
 
-  private async create(tx: Tx, i: { bookingId: string; payment: Payment; calc: RefundCalculation; reason: string; initiator: Pick<AuthUser, 'id' | 'role'> | null }): Promise<Refund> {
-    const amount = BigInt(i.calc.amountMinor);
-    const refund = await tx.refund.create({
-      data: { bookingId: i.bookingId, paymentId: i.payment.id, amountMinor: amount, reason: i.reason, calculation: i.calc as unknown as Prisma.InputJsonValue, initiatedById: i.initiator?.id ?? null },
-    });
-    await this.audit.record(tx, { action: 'REFUND_REQUESTED', entityType: 'Refund', entityId: refund.id, after: { bookingId: i.bookingId, amountMinor: amount, cause: i.calc.cause, reason: i.reason } });
-    await this.outbox.write(tx, { eventType: 'refund.requested', aggregateType: 'Refund', aggregateId: refund.id, payload: { refundId: refund.id, bookingId: i.bookingId, paymentId: i.payment.id, amountMinor: i.calc.amountMinor, cause: i.calc.cause } });
-    // Below the threshold an admin's own action counts as approval; agents and the system never self-approve.
-    if (i.initiator?.role === 'ADMIN' && !this.fourEyes(amount, i.calc)) {
-      return this.states.transition(tx, refund.id, 'APPROVED', { approvedById: i.initiator.id }, 'Approved by the initiating admin (below the threshold)');
+  /**
+   * One refund per payment, because the provider refunds a payment, not a booking (see allocate).
+   * Each carries the whole calculation, so the approval threshold looks at the full amount and cannot be split away.
+   */
+  private async createAll(tx: Tx, i: { bookingId: string; paid: PaidPart[]; calc: RefundCalculation; reason: string; initiator: Pick<AuthUser, 'id' | 'role'> | null }): Promise<string[]> {
+    const total = BigInt(i.calc.amountMinor);
+    if (total === 0n) {
+      if (i.calc.cause !== 'PRICE_DIFFERENCE') await this.audit.record(tx, { action: 'REFUND_NOT_DUE', entityType: 'Booking', entityId: i.bookingId, after: { calculation: i.calc } });
+      return [];
     }
-    return refund;
+    const ids: string[] = [];
+    let left = total;
+    const shares = allocate(i.paid, total);
+    for (const { payment } of i.paid) {
+      const amount = shares.get(payment.id) ?? 0n;
+      if (amount <= 0n) continue;
+      left -= amount;
+      const refund = await tx.refund.create({
+        data: { bookingId: i.bookingId, paymentId: payment.id, amountMinor: amount, reason: i.reason, calculation: i.calc as unknown as Prisma.InputJsonValue, initiatedById: i.initiator?.id ?? null },
+      });
+      ids.push(refund.id);
+      await this.audit.record(tx, { action: 'REFUND_REQUESTED', entityType: 'Refund', entityId: refund.id, after: { bookingId: i.bookingId, amountMinor: amount, cause: i.calc.cause, reason: i.reason } });
+      // Below the threshold an admin's own action counts as approval; agents and the system never self-approve.
+      if (i.initiator?.role === 'ADMIN' && !this.fourEyes(i.calc)) {
+        await this.states.transition(tx, refund.id, 'APPROVED', { approvedById: i.initiator.id }, 'Approved by the initiating admin (below the threshold)');
+      }
+    }
+    if (left > 0n) throw new ApiError('CONFLICT', 'The payments do not cover this refund.', HttpStatus.CONFLICT);
+    // One notice for the whole amount, however many payments it goes back to.
+    await this.outbox.write(tx, { eventType: 'refund.requested', aggregateType: 'Refund', aggregateId: ids[0]!, payload: { refundId: ids[0], refundIds: ids, bookingId: i.bookingId, amountMinor: i.calc.amountMinor, cause: i.calc.cause } });
+    return ids;
   }
 
-  private fourEyes(amountMinor: bigint, calc: RefundCalculation): boolean {
+  private fourEyes(calc: RefundCalculation): boolean {
     const deduction = calc.cause === 'VISA_REFUSED' && BigInt(calc.operatorCostsMinor ?? '0') > 0n;
-    return amountMinor > this.config.REFUND_APPROVAL_THRESHOLD_MINOR || deduction;
+    return BigInt(calc.amountMinor) > this.config.REFUND_APPROVAL_THRESHOLD_MINOR || deduction;
   }
 
-  private async calculate(db: Tx | PrismaService, b: BookingFileContext, payment: Payment, cause: RefundCause, operatorCostsMinor?: bigint, at = new Date()): Promise<RefundCalculation> {
-    const live = await db.refund.aggregate({ where: { paymentId: payment.id, status: { in: [...LIVE_REFUND_STATUSES] } }, _sum: { amountMinor: true } });
+  private calculate(b: BookingFileContext, paid: PaidPart[], cause: RefundCause, operatorCostsMinor?: bigint, at = new Date()): RefundCalculation {
     return calculateRefund({
       cause,
       schedule: b.refundScheduleSnapshot as unknown as RefundRule[],
       packagePriceMinor: b.packagePriceMinor,
       serviceFeeMinor: b.serviceFeeMinor,
-      paidMinor: payment.amountMinor,
-      alreadyRefundedMinor: live._sum.amountMinor ?? 0n,
+      paidMinor: paid.reduce((a, p) => a + p.payment.amountMinor, 0n),
+      alreadyRefundedMinor: paid.reduce((a, p) => a + p.refundedMinor, 0n),
       departureDate: b.cohort.departureDate.toISOString().slice(0, 10),
       at,
-      operatorCostsMinor,
+      operatorCostsMinor: cause === 'VISA_REFUSED' ? operatorCostsMinor : undefined,
+      spentMinor: b.spentMinor,
     });
   }
 
-  /** The booking's successful payment that still has money left to refund (latest first). */
-  private async paymentFor(db: Tx | PrismaService, bookingId: string): Promise<Payment> {
-    const payments = await db.payment.findMany({ where: { bookingId, status: 'SUCCESS' }, orderBy: { paidAt: 'desc' } });
-    if (!payments.length) throw new ApiError('CONFLICT', 'This booking has no successful payment to refund.', HttpStatus.CONFLICT);
-    for (const p of payments) {
-      const live = await db.refund.aggregate({ where: { paymentId: p.id, status: { in: [...LIVE_REFUND_STATUSES] } }, _sum: { amountMinor: true } });
-      if ((live._sum.amountMinor ?? 0n) < p.amountMinor) return p;
-    }
-    return payments[0]!;
+  /** Every successful payment for this seat, including those made before a move, with what already went back. Latest first. */
+  private async paidFor(db: Tx | PrismaService, bookingId: string, required = true): Promise<PaidPart[]> {
+    const payments = await db.payment.findMany({
+      where: { bookingId: { in: await this.bookings.chain(db, bookingId) }, status: 'SUCCESS' },
+      include: { refunds: { where: { status: { in: [...LIVE_REFUND_STATUSES] } }, select: { amountMinor: true } } },
+      orderBy: { paidAt: 'desc' },
+    });
+    if (required && !payments.length) throw new ApiError('CONFLICT', 'This booking has no successful payment to refund.', HttpStatus.CONFLICT);
+    return payments.map(({ refunds, ...payment }) => ({ payment, refundedMinor: refunds.reduce((a, r) => a + r.amountMinor, 0n) }));
   }
 
   private async view(refundId: string): Promise<RefundView> {
@@ -392,7 +482,7 @@ export class RefundsService {
         calculation: calc,
         initiatedBy: r.initiatedById ? name(r.initiatedById) : 'Hajjly (automatic)',
         approvedBy: name(r.approvedById),
-        needsSecondApproval: r.status === 'REQUESTED' && !!r.initiatedById && this.fourEyes(r.amountMinor, calc),
+        needsSecondApproval: r.status === 'REQUESTED' && !!r.initiatedById && this.fourEyes(calc),
         providerReference: r.providerReference,
         paidOffline: r.payment.method !== 'PAYSTACK',
         createdAt: r.createdAt.toISOString(),

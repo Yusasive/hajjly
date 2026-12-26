@@ -96,14 +96,14 @@ export class StaffFulfilmentController {
   @Post('documents/:id/review')
   @HttpCode(HttpStatus.OK)
   async review(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(documentReviewSchema)) body: z.output<typeof documentReviewSchema>): Promise<BookingFileView> {
-    const bookingId = await this.documents.review(user, id, body.decision, body.reason);
+    const bookingId = await this.documents.review(user, id, body.decision, body.reason, body.passport);
     return this.tracking.file(user, bookingId);
   }
 
   @Post('bookings/:id/stage')
   @HttpCode(HttpStatus.OK)
   stage(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(setStageSchema)) body: z.output<typeof setStageSchema>): Promise<BookingFileView> {
-    return this.tracking.setStage(user, id, body.stage, body.note);
+    return this.tracking.setStage(user, id, body.stage, body.note, body.visaCostMinor);
   }
 
   @Post('bookings/:id/assign')
@@ -137,7 +137,7 @@ export class OperatorFulfilmentController {
   @Post('bookings/:id/stage')
   @HttpCode(HttpStatus.OK)
   stage(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(setStageSchema)) body: z.output<typeof setStageSchema>): Promise<BookingFileView> {
-    return this.tracking.setStage(user, id, body.stage, body.note);
+    return this.tracking.setStage(user, id, body.stage, body.note, body.visaCostMinor);
   }
 
   @Post('bookings/:id/decision')

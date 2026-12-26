@@ -2,20 +2,16 @@
 
 import type { MfaChallenge, MfaEnrolment, SessionResult } from '@hajjly/shared';
 import { Button, Field, Notice } from '@hajjly/ui';
-import { useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { api, ApiClientError } from '@/lib/api';
-import { homeFor } from '@/lib/routing';
-import { meQueryKey } from '@/lib/session';
+import { CodeInput } from './code-input';
 
-/** Second factor for staff and operators (TRD 9.1). First sign-in shows a QR code to enrol. */
-export function MfaStep({ challenge, onRestart }: { challenge: MfaChallenge; onRestart: () => void }) {
-  const router = useRouter();
-  const queryClient = useQueryClient();
+/** Second factor: required for staff and operators (first sign-in shows a QR code), optional for travellers. */
+export function MfaStep({ challenge, onSession, onRestart }: { challenge: MfaChallenge; onSession: (session: SessionResult) => void; onRestart: () => void }) {
   const [enrolment, setEnrolment] = useState<MfaEnrolment & { qr?: string }>();
   const [code, setCode] = useState('');
   const [error, setError] = useState<string>();
+  const [recovery, setRecovery] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -37,8 +33,7 @@ export function MfaStep({ challenge, onRestart }: { challenge: MfaChallenge; onR
     setError(undefined);
     try {
       const session = await api<SessionResult>('/auth/mfa/verify', { method: 'POST', body: { mfaToken: challenge.mfaToken, code: value } });
-      queryClient.setQueryData(meQueryKey, session.user);
-      router.replace(homeFor(session.user));
+      onSession(session);
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Something went wrong.');
       if (err instanceof ApiClientError && err.status === 401) onRestart();
@@ -52,16 +47,18 @@ export function MfaStep({ challenge, onRestart }: { challenge: MfaChallenge; onR
       noValidate
       onSubmit={(e) => {
         e.preventDefault();
-        if (/^\d{6}$/.test(code)) void verify(code);
-        else setError('Enter the 6-digit code from your authenticator app.');
+        if (recovery ? code.trim() : /^\d{6}$/.test(code)) void verify(code.trim());
+        else setError(recovery ? 'Enter one of your recovery codes.' : 'Enter the 6-digit code from your authenticator app.');
       }}
     >
       <div>
-        <h1 className="text-3xl font-semibold">{challenge.enrolmentRequired ? 'Set up your authenticator' : 'Authenticator code'}</h1>
+        <h1 className="text-[clamp(38px,4vw,54px)]">{challenge.enrolmentRequired ? 'Set up your authenticator' : recovery ? 'Recovery code' : 'Authenticator code'}</h1>
         <p className="mt-2 text-ink/70">
           {challenge.enrolmentRequired
             ? 'Staff and operator accounts need a second step. Scan this with Google Authenticator, 1Password or a similar app, then enter the code it shows.'
-            : 'Open your authenticator app and enter the current Hajjly code.'}
+            : recovery
+              ? 'Enter one of the codes you saved when you set up two-step sign-in. Each works once.'
+              : 'Open your authenticator app and enter the current Hajjly code.'}
         </p>
       </div>
 
@@ -80,24 +77,31 @@ export function MfaStep({ challenge, onRestart }: { challenge: MfaChallenge; onR
         </div>
       )}
 
-      <Field
-        label="6-digit code"
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        maxLength={6}
-        autoFocus
+      {recovery ? (
+        <Field label="Recovery code" autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="XXXX-XXXX" maxLength={9} value={code} onChange={(e) => setCode(e.target.value)} />
+      ) : (
+      <CodeInput
         value={code}
-        className="text-center text-2xl tracking-[0.5em]"
-        onChange={(e) => {
-          const v = e.target.value.replace(/\D/g, '').slice(0, 6);
-          setCode(v);
-          if (v.length === 6 && !busy) void verify(v);
+        onChange={setCode}
+        onComplete={(v) => {
+          if (!busy) void verify(v);
         }}
+        errorId={error ? 'mfa-error' : undefined}
       />
-      {error && <Notice tone="error">{error}</Notice>}
+      )}
+      {error && (
+        <div id="mfa-error">
+          <Notice tone="error">{error}</Notice>
+        </div>
+      )}
       <Button type="submit" block loading={busy}>
         Continue
       </Button>
+      {!challenge.enrolmentRequired && (
+        <Button type="button" variant="ghost" onClick={() => { setRecovery(!recovery); setCode(''); setError(undefined); }}>
+          {recovery ? 'Use my authenticator app' : 'Lost your phone? Use a recovery code'}
+        </Button>
+      )}
       <Button type="button" variant="ghost" onClick={onRestart}>
         Start again
       </Button>

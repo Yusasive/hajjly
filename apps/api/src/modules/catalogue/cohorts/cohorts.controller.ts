@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   COHORT_STATUSES,
   cohortCancelSchema,
   cohortListQuerySchema,
   createCohortSchema,
   proposeCohortSchema,
+  tripInfoSchema,
+  type TripInfo,
   updateCohortSchema,
   type CohortAdminView,
   type CohortDetail,
@@ -94,6 +96,19 @@ export class StaffCohortsController {
   @Patch(':id')
   update(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(updateCohortSchema)) body: z.output<typeof updateCohortSchema>): Promise<CohortAdminView> {
     return this.cohorts.update(id, body);
+  }
+
+  /** What travellers see on My trip, Travel pack and Today. Agents can read it; only admins change it. */
+  @Roles(...STAFF)
+  @Get(':id/trip-info')
+  async tripInfo(@Param('id', ParseUUIDPipe) id: string): Promise<{ info: TripInfo | null }> {
+    return { info: await this.cohorts.tripInfo(id) };
+  }
+
+  @Roles('ADMIN')
+  @Put(':id/trip-info')
+  async setTripInfo(@Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(tripInfoSchema)) body: z.output<typeof tripInfoSchema>): Promise<{ info: TripInfo }> {
+    return { info: await this.cohorts.setTripInfo(id, body) };
   }
 
   @Roles('ADMIN')

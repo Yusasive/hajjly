@@ -1,8 +1,12 @@
 import type { CohortDetail } from '@hajjly/shared';
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { CheckItem } from '@/components/brand/blocks';
+import { PublicPage } from '@/components/brand/public-page';
 import { SimpleMarkdown } from '@/components/simple-markdown';
-import { communityLabel, formatDate, formatDateTime, money, nights } from '@/lib/format';
+import { cohortPhoto } from '@/lib/cohort-photo';
+import { cohortName, dateRange, formatDateTime, money, nights } from '@/lib/format';
 import { serverGet } from '@/lib/server-api';
 import { BookAction } from './book-action';
 import { SeatsLeft } from './seats-left';
@@ -26,88 +30,123 @@ export default async function CohortPage({ params }: Params) {
   if (!cohort) notFound();
   const bookable = cohort.status === 'OPEN' && cohort.seatsLeft > 0;
 
+  const photo = cohortPhoto(cohort.communityTag);
+  const days = nights(cohort.departureDate, cohort.returnDate) + 1;
+
   return (
-    <article className="mx-auto grid max-w-5xl gap-10 px-5 py-10 lg:grid-cols-[1fr_340px]">
-      <div className="flex flex-col gap-10">
-        <header>
-          <p className="text-sm font-medium uppercase tracking-widest text-gold">{communityLabel(cohort.communityTag)} cohort</p>
-          <h1 className="mt-2 text-3xl font-semibold sm:text-4xl">{cohort.title}</h1>
-          <p className="mt-3 text-ink/70">
-            {formatDate(cohort.departureDate)} to {formatDate(cohort.returnDate)} · {nights(cohort.departureDate, cohort.returnDate)} nights
-          </p>
-          <p className="mt-1 text-sm text-ink/60">
-            Operated by <span className="font-medium text-ink">{cohort.operator.name}</span>, licence {cohort.operator.licenceNumber}
-          </p>
-        </header>
-
-        <section aria-labelledby="included">
-          <h2 id="included" className="text-2xl font-semibold">What is included</h2>
-          <p className="mt-1 text-sm text-ink/60">{cohort.packageName}</p>
-          <ul className="mt-4 divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-white">
-            {cohort.inclusions.map((inc) => (
-              <li key={inc.label} className="px-5 py-4">
-                <p className="font-medium">{inc.label}</p>
-                {inc.detail && <p className="text-sm text-ink/60">{inc.detail}</p>}
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section aria-labelledby="refunds">
-          <h2 id="refunds" className="text-2xl font-semibold">If you need to cancel</h2>
-          <ul className="mt-4 flex flex-col gap-3">
-            {cohort.refundPolicy.map((line) => (
-              <li key={line} className="rounded-xl bg-white px-5 py-4 text-ink/80 ring-1 ring-ink/10">{line}</li>
-            ))}
-          </ul>
-        </section>
-
-        <section aria-labelledby="documents">
-          <h2 id="documents" className="text-2xl font-semibold">Documents you will need</h2>
-          <ul className="mt-4 grid gap-2 sm:grid-cols-2">
-            {cohort.documentChecklist.map((d) => (
-              <li key={d.type} className="rounded-xl bg-white px-4 py-3 text-sm ring-1 ring-ink/10">
-                <span className="font-medium">{d.label}</span>
-                {!d.required && <span className="text-ink/50"> (if needed)</span>}
-                {d.notes && <span className="block text-ink/60">{d.notes}</span>}
-              </li>
-            ))}
-          </ul>
-        </section>
-
-        <section aria-labelledby="terms">
-          <h2 id="terms" className="text-2xl font-semibold">Terms</h2>
-          <div className="mt-4 rounded-2xl bg-white p-6 ring-1 ring-ink/10">
-            <SimpleMarkdown source={cohort.termsMarkdown} />
-            <p className="mt-6 text-xs text-ink/50">Terms version {cohort.termsVersion}</p>
+    <PublicPage>
+      <section className="hb-harbour">
+        <div className="hb-in hb-hero">
+          <div className="hb-hero-copy">
+            <Link href="/cohorts" className="hb-link self-start">
+              All cohorts
+            </Link>
+            <h1 className="hb-h1">{cohort.title}</h1>
+            <p className="hb-lede">
+              {dateRange(cohort.departureDate, cohort.returnDate, 'long')}, with {cohort.operator.name}, a licensed operator (licence {cohort.operator.licenceNumber})
+            </p>
           </div>
-        </section>
-      </div>
-
-      <aside className="lg:sticky lg:top-6 lg:self-start">
-        <div className="rounded-2xl border border-ink/10 bg-white p-6 shadow-sm">
-          <SeatsLeft cohortId={cohort.id} initial={{ cohortId: cohort.id, status: cohort.status, capacity: cohort.capacity, seatsLeft: cohort.seatsLeft }} />
-          <dl className="mt-5 flex flex-col gap-2 text-sm">
-            <div className="flex justify-between"><dt className="text-ink/70">Package price</dt><dd>{money(cohort.price.packagePrice)}</dd></div>
-            <div className="flex justify-between"><dt className="text-ink/70">Hajjly service fee</dt><dd>{money(cohort.price.serviceFee)}</dd></div>
-            <div className="mt-2 flex justify-between border-t border-ink/10 pt-3 text-base font-semibold"><dt>Total</dt><dd>{money(cohort.price.total)}</dd></div>
-          </dl>
-          <p className="mt-3 text-xs text-ink/60">You pay the operator through Paystack. Hajjly never holds your money.</p>
-
-          <ul className="mt-5 flex flex-col gap-1 text-sm text-ink/70">
-            {cohort.applicationDeadline && <li>Apply by {formatDateTime(cohort.applicationDeadline)}</li>}
-            <li>Pay in full by {formatDateTime(cohort.paymentDeadline)}</li>
-            <li>Seats are held for {cohort.holdHours} hours while you pay</li>
-          </ul>
-
-          <div className="mt-6">
-            <BookAction cohortId={cohort.id} slug={cohort.slug} access={cohort.access} bookable={bookable || (cohort.access === 'APPLICATION' && cohort.status === 'FULL')} />
+          <div className="w-full max-w-[520px] justify-self-center">
+            <img className="hb-photo rounded-t-[28px]" src={photo.src} alt={photo.alt} style={{ aspectRatio: '4 / 3', objectPosition: photo.position }} />
           </div>
-          <p className="mt-2 text-center text-xs text-ink/60">
-            {cohort.access === 'APPLICATION' ? 'Hajjly reviews each application. You pay only once a seat is held for you.' : `Reserving holds your seat for ${cohort.holdHours} hours while you pay.`}
-          </p>
         </div>
-      </aside>
-    </article>
+      </section>
+
+      <div className="hb-in hb-two hb-two-start hb-wide-left pb-[clamp(64px,7.2vw,104px)] pt-[72px]">
+        <div className="hb-stack gap-[72px]">
+          <section aria-labelledby="together" className="hb-stack gap-6">
+            <h2 id="together" className="hb-h2-sm">
+              {days} days together
+            </h2>
+            <p className="hb-big hb-soft">
+              {cohort.packageName}. One group of {cohort.capacity}, {cohort.communityTag ? `with ${cohortName(cohort.communityTag).toLowerCase()} at its heart` : 'open to anyone, from any background'}.
+            </p>
+            <div className="grid gap-6 sm:grid-cols-2">
+              <img className="hb-photo h-[220px] rounded-[22px]" src="/brand/makkah.webp" alt="Hands raised in prayer before the Kaaba in Makkah" loading="lazy" style={{ objectPosition: 'center 30%' }} />
+              <img className="hb-photo h-[220px] rounded-[22px]" src="/brand/madinah.webp" alt="Worshippers under the umbrellas at the Prophet’s Mosque in Madinah" loading="lazy" style={{ objectPosition: 'center 70%' }} />
+            </div>
+          </section>
+
+          <section aria-labelledby="included" className="hb-stack gap-6">
+            <h2 id="included" className="hb-h2-sm">
+              What’s included
+            </h2>
+            <ul className="hb-checks sm:grid-cols-2">
+              {cohort.inclusions.map((inc) => (
+                <CheckItem key={inc.label}>
+                  {inc.label}
+                  {inc.detail && <span className="hb-soft block text-[17px]">{inc.detail}</span>}
+                </CheckItem>
+              ))}
+            </ul>
+          </section>
+
+          <section aria-labelledby="refunds" className="hb-stack gap-6">
+            <h2 id="refunds" className="hb-h2-sm">
+              If plans change
+            </h2>
+            <ul className="hb-terms">
+              {cohort.refundPolicy.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </section>
+
+          <section aria-labelledby="documents" className="hb-stack gap-6">
+            <h2 id="documents" className="hb-h2-sm">
+              Papers to have ready
+            </h2>
+            <ul className="hb-checks sm:grid-cols-2">
+              {cohort.documentChecklist.map((d) => (
+                <CheckItem key={d.type}>
+                  {d.label}
+                  {!d.required && <span className="hb-soft"> (if needed)</span>}
+                  {d.notes && <span className="hb-soft block text-[17px]">{d.notes}</span>}
+                </CheckItem>
+              ))}
+            </ul>
+          </section>
+
+          <section aria-labelledby="terms" className="hb-stack gap-6">
+            <h2 id="terms" className="hb-h2-sm">
+              Terms
+            </h2>
+            <div className="rounded-[18px] bg-[#eff4f5] p-6">
+              <SimpleMarkdown source={cohort.termsMarkdown} />
+              <p className="hb-soft mt-6 text-base">Terms version {cohort.termsVersion}</p>
+            </div>
+          </section>
+        </div>
+
+        <aside aria-label="Your seat" className="hb-first-mobile hb-panel hb-raised hb-stack sticky top-6 gap-5">
+          <SeatsLeft cohortId={cohort.id} initial={{ cohortId: cohort.id, status: cohort.status, capacity: cohort.capacity, seatsLeft: cohort.seatsLeft }} />
+          <dl className="hb-stack gap-5">
+            <div className="hb-row">
+              <dt>Package</dt>
+              <dd>{money(cohort.price.packagePrice)}</dd>
+            </div>
+            <div className="hb-row">
+              <dt>Hajjly service fee</dt>
+              <dd>{money(cohort.price.serviceFee)}</dd>
+            </div>
+            <div className="hb-row hb-total">
+              <dt>Total</dt>
+              <dd>{money(cohort.price.total)}</dd>
+            </div>
+          </dl>
+          <BookAction cohortId={cohort.id} slug={cohort.slug} access={cohort.access} bookable={bookable || (cohort.access === 'APPLICATION' && cohort.status === 'FULL')} />
+          <p className="hb-soft text-[17px]">
+            {cohort.access === 'APPLICATION'
+              ? `No payment yet. An agent reads every application, and if you’re approved we hold your seat for ${cohort.holdHours} hours.`
+              : `Reserving holds your seat for ${cohort.holdHours} hours while you pay.`}
+          </p>
+          <ul className="hb-soft hb-stack gap-1 text-[17px]">
+            {cohort.applicationDeadline && <li>Apply by {formatDateTime(cohort.applicationDeadline)}</li>}
+            <li>Pay all at once, or in instalments with no interest. Everything is due by {formatDateTime(cohort.paymentDeadline)}.</li>
+            <li>You pay the operator through Paystack. Hajjly never holds your money.</li>
+          </ul>
+        </aside>
+      </div>
+    </PublicPage>
   );
 }

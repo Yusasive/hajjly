@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
-import { Prisma, type Payment } from '@prisma/client';
-import type { PaymentStart, RefundCalculation } from '@hajjly/shared';
+import { Prisma, type Payment, type PaymentLink } from '@prisma/client';
+import { transactionCharge, type PaymentStart, type RefundCalculation } from '@hajjly/shared';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { APP_CONFIG, AppConfig } from '../../platform/config/config';
 import { AuditService } from '../../platform/audit/audit.service';
@@ -9,7 +9,7 @@ import { OutboxService } from '../../platform/outbox/outbox.service';
 import { PrismaService, type Tx } from '../../platform/prisma/prisma.service';
 import { PAYMENT_PROVIDER, ProviderError, type PaymentProvider, type VerifiedPayment } from '../../integrations/payments/payment.provider';
 import { FILE_STORAGE, type FileStorage } from '../../integrations/storage/file-storage';
-import { BookingsService } from '../booking';
+import { actsFor, BookingsService } from '../booking';
 import { PaymentStateMachine } from './payment.state-machine';
 
 /** TRD 6.3: no new checkout when less than this is left on the hold. */
@@ -40,37 +40,61 @@ export class PaymentsService {
 
   // ------------------------------------------------------------ Traveller (P-01, P-02)
 
-  /** Starts a Paystack checkout for the traveller's held booking. Idempotency is enforced by the controller. */
-  async initiate(userId: string, bookingId: string, emailFromBody?: string, now = new Date()): Promise<PaymentStart> {
+  /**
+   * Starts a Paystack checkout for the next payment on the plan, or everything left. The provider's
+   * charge goes on top at cost, so the seat payment arrives whole. Idempotency is enforced by the controller.
+   */
+  async initiate(userId: string, bookingId: string, emailFromBody?: string, pay: 'NEXT' | 'ALL' = 'NEXT', now = new Date()): Promise<PaymentStart> {
     const b = await this.bookings.forPayment(userId, bookingId);
-    if (b.status !== 'HELD') throw new ApiError('CONFLICT', 'Only a held seat can be paid for.', HttpStatus.CONFLICT, { status: b.status });
+    return this.start(b, { email: b.payerEmail ?? emailFromBody, pay, returnPath: `/bookings/${b.id}${b.status === 'PAID' ? '/pay' : ''}` }, now);
+  }
+
+  /** Family or friends pay one date through a link, without an account (see PaymentLinksService). */
+  async initiateByLink(link: PaymentLink, payer: { name: string; email: string }, now = new Date()): Promise<PaymentStart> {
+    const b = await this.bookings.forPaymentLink(link.bookingId);
+    return this.start(b, { email: payer.email, pay: { instalmentId: link.instalmentId }, returnPath: `/pay/${link.token}`, link: { id: link.id, payerName: payer.name } }, now);
+  }
+
+  private async start(
+    b: Awaited<ReturnType<BookingsService['forPaymentLink']>>,
+    { email, pay, returnPath, link }: { email?: string; pay: 'NEXT' | 'ALL' | { instalmentId: string }; returnPath: string; link?: { id: string; payerName: string } },
+    now: Date,
+  ): Promise<PaymentStart> {
+    if (b.status !== 'HELD' && b.status !== 'PAID') throw new ApiError('CONFLICT', 'There is no seat to pay for on this booking.', HttpStatus.CONFLICT, { status: b.status });
+    if (b.operatorDecision === 'REJECTED') throw new ApiError('CONFLICT', 'Your operator could not accept this booking, so there is nothing more to pay.', HttpStatus.CONFLICT);
+    if (b.status === 'PAID' && b.fullyPaidAt) throw new ApiError('CONFLICT', 'Your seat is fully paid.', HttpStatus.CONFLICT);
     if (!b.termsAcceptedAt) throw new ApiError('TERMS_NOT_ACCEPTED', 'Please accept the price and terms before paying.', HttpStatus.CONFLICT);
-    if (!b.holdExpiresAt || b.holdExpiresAt.getTime() - now.getTime() < MIN_PAYMENT_WINDOW_MS) {
+    if (b.status === 'HELD' && (!b.holdExpiresAt || b.holdExpiresAt.getTime() - now.getTime() < MIN_PAYMENT_WINDOW_MS)) {
       throw new ApiError('PAYMENT_WINDOW_TOO_SHORT', 'Your hold ends in less than 10 minutes, which is not enough time to pay safely.', HttpStatus.CONFLICT, { holdExpiresAt: b.holdExpiresAt?.toISOString() });
     }
     const subaccount = b.cohort.package.operator.paystackSubaccount;
     if (!subaccount) throw new ApiError('PAYMENTS_UNAVAILABLE', 'This operator cannot take payments yet. Please contact support.', HttpStatus.SERVICE_UNAVAILABLE);
-    const email = b.user.email ?? emailFromBody;
     if (!email) {
       throw new ApiError('VALIDATION_FAILED', 'Add an email address for your receipt.', HttpStatus.BAD_REQUEST, { fields: { email: ['Paystack needs an email address for your receipt.'] } });
     }
 
     const reference = `${b.reference}-${randomBytes(4).toString('hex')}`;
     const payment = await this.prisma.$transaction(async (tx) => {
+      const locked = await this.bookings.lockForPayment(tx, b.id);
+      const due = locked.status === b.status ? await this.bookings.amountDue(tx, locked, pay, now) : null;
+      if (!due) throw new ApiError('CONFLICT', 'There is nothing left to pay.', HttpStatus.CONFLICT);
       const p = await tx.payment.create({
         data: {
           bookingId: b.id,
-          amountMinor: b.totalMinor,
+          amountMinor: due.amountMinor,
+          chargeMinor: transactionCharge(due.amountMinor),
           currency: b.currency,
           method: 'PAYSTACK',
           provider: this.provider.name,
           providerReference: reference,
-          operatorShareMinor: b.packagePriceMinor,
-          hajjlyFeeMinor: b.serviceFeeMinor,
+          operatorShareMinor: due.amountMinor - due.hajjlyFeeMinor,
+          hajjlyFeeMinor: due.hajjlyFeeMinor,
           customerEmail: email,
+          linkId: link?.id ?? null,
+          payerName: link?.payerName ?? null,
         },
       });
-      await this.audit.record(tx, { action: 'PAYMENT_INITIATED', entityType: 'Payment', entityId: p.id, after: { bookingId: b.id, reference, amountMinor: p.amountMinor } });
+      await this.audit.record(tx, { action: 'PAYMENT_INITIATED', entityType: 'Payment', entityId: p.id, after: { bookingId: b.id, reference, amountMinor: p.amountMinor, chargeMinor: p.chargeMinor } });
       return p;
     });
 
@@ -78,12 +102,13 @@ export class PaymentsService {
       const res = await this.provider.initialise({
         reference,
         email,
-        amountMinor: b.totalMinor,
+        amountMinor: payment.amountMinor + payment.chargeMinor,
         currency: 'NGN',
         subaccountCode: subaccount,
-        hajjlyFeeMinor: b.serviceFeeMinor,
+        // The charge goes to whoever Paystack takes its fee from, so nobody gains or loses on it.
+        hajjlyFeeMinor: payment.hajjlyFeeMinor! + (this.config.PAYSTACK_FEE_BEARER === 'account' ? payment.chargeMinor : 0n),
         feeBearer: this.config.PAYSTACK_FEE_BEARER,
-        callbackUrl: `${this.config.WEB_ORIGIN}/bookings/${b.id}`,
+        callbackUrl: `${this.config.WEB_ORIGIN}${returnPath}`,
         metadata: { bookingId: b.id, bookingReference: b.reference, cohortId: b.cohortId },
       });
       return { authorizationUrl: res.authorizationUrl, reference: res.providerReference };
@@ -96,7 +121,7 @@ export class PaymentsService {
 
   /** Callback page: checks its own reference so the traveller is not left waiting on a slow webhook. */
   async verifyForUser(userId: string, bookingId: string, reference: string): Promise<ApplyOutcome> {
-    const payment = await this.prisma.payment.findFirst({ where: { providerReference: reference, bookingId, booking: { userId } } });
+    const payment = await this.prisma.payment.findFirst({ where: { providerReference: reference, bookingId, booking: actsFor(userId) } });
     if (!payment) throw ApiError.notFound('Payment not found.');
     return this.verifyByReference(reference);
   }
@@ -124,19 +149,23 @@ export class PaymentsService {
       }
 
       // Never trust the redirect or webhook body alone: amount and currency must match what we asked for.
-      if (v.amountMinor !== payment.amountMinor || v.currency !== payment.currency) {
-        await this.audit.record(tx, { action: 'PAYMENT_AMOUNT_MISMATCH', entityType: 'Payment', entityId: payment.id, after: { expected: payment.amountMinor, got: v.amountMinor, currency: v.currency } });
+      const expected = payment.amountMinor + payment.chargeMinor;
+      if (v.amountMinor !== expected || v.currency !== payment.currency) {
+        await this.audit.record(tx, { action: 'PAYMENT_AMOUNT_MISMATCH', entityType: 'Payment', entityId: payment.id, after: { expected, got: v.amountMinor, currency: v.currency } });
         return { outcome: 'AMOUNT_MISMATCH' as const, payment };
       }
 
       const paidAt = v.paidAt ?? now;
       await this.states.transition(tx, payment.id, 'SUCCESS', { paidAt, rawProviderData: v.raw as Prisma.InputJsonValue, receiptNumber: await this.nextReceiptNumber(tx, paidAt) });
-      const booking = await this.bookings.markPaid(tx, payment.bookingId, paidAt);
+      const link = payment.linkId ? await tx.paymentLink.findUnique({ where: { id: payment.linkId } }) : null;
+      const { result: booking, excessMinor } = await this.bookings.takePayment(tx, payment.bookingId, { ...payment, instalmentId: link?.instalmentId }, paidAt);
       if (booking === 'PAID') {
+        // Two checkouts overlapped: what the plan had no room for goes back.
+        if (excessMinor > 0n) await this.requireRefund(tx, payment, 'DUPLICATE_PAYMENT', excessMinor);
         await this.outbox.write(tx, { eventType: 'payment.succeeded', aggregateType: 'Payment', aggregateId: payment.id, payload: { paymentId: payment.id, bookingId: payment.bookingId, amountMinor: payment.amountMinor } });
         return { outcome: 'PAID' as const };
       }
-      // Money arrived for a booking that cannot take it: full refund, and a person looks at it.
+      // Money arrived for a booking that cannot take it: refund the seat payment, and a person looks at it.
       const reason = booking === 'NO_SEAT' ? 'PAID_AFTER_EXPIRY_NO_SEAT' : booking === 'ALREADY_PAID' ? 'DUPLICATE_PAYMENT' : 'PAID_FOR_INACTIVE_BOOKING';
       await this.requireRefund(tx, payment, reason);
       return { outcome: 'REFUND_REQUIRED' as const, payment, reason };
@@ -177,34 +206,42 @@ export class PaymentsService {
 
   // ------------------------------------------------------------ Staff (P-05)
 
-  /** Admin records a bank transfer made straight to the operator. Must equal the booking total exactly. */
+  /** Admin records a bank transfer made straight to the operator: the next payment on the plan or everything left, exactly. */
   async recordOffline(bookingId: string, input: { amountMinor: string; paidAt: string; bankReference: string; note?: string }, proof: { buffer: Buffer; mimetype: string }, recordedById: string): Promise<Payment> {
     const ext = PROOF_TYPES[proof.mimetype];
     if (!ext) throw new ApiError('VALIDATION_FAILED', 'Proof must be a PDF, JPEG or PNG.', HttpStatus.BAD_REQUEST, { fields: { proof: ['PDF, JPEG or PNG only'] } });
 
-    const pre = await this.prisma.booking.findUnique({ where: { id: bookingId } });
-    if (!pre) throw ApiError.notFound('Booking not found.');
-    if (BigInt(input.amountMinor) !== pre.totalMinor) {
-      throw new ApiError('VALIDATION_FAILED', 'The amount must equal the booking total exactly.', HttpStatus.UNPROCESSABLE_ENTITY, { fields: { amountMinor: [`Booking total is ${pre.totalMinor} kobo.`] }, totalMinor: pre.totalMinor.toString() });
-    }
+    const amount = BigInt(input.amountMinor);
+    const check = async (tx: Tx) => {
+      const booking = await this.bookings.lockForPayment(tx, bookingId);
+      if (booking.status !== 'HELD' && booking.status !== 'PAID') throw new ApiError('CONFLICT', 'Offline payments can be recorded for held or confirmed seats only.', HttpStatus.CONFLICT, { status: booking.status });
+      const options = [await this.bookings.amountDue(tx, booking, 'NEXT'), await this.bookings.amountDue(tx, booking, 'ALL')];
+      if (!options[0]) throw new ApiError('CONFLICT', 'This seat is fully paid.', HttpStatus.CONFLICT);
+      const due = options.find((o) => o?.amountMinor === amount);
+      if (!due) {
+        const [next, all] = options.map((o) => o!.amountMinor.toString());
+        throw new ApiError('VALIDATION_FAILED', 'The amount must equal the next payment or everything left, exactly.', HttpStatus.UNPROCESSABLE_ENTITY, { fields: { amountMinor: [`The next payment is ${next} kobo and ${all} kobo is left.`] }, nextMinor: next, leftMinor: all });
+      }
+      return { booking, due };
+    };
+    await this.prisma.$transaction(check); // before storing the proof
 
     const proofKey = `payment-proofs/${bookingId}/${randomUUID()}.${ext}`;
     await this.files.put('documents', proofKey, proof.buffer, proof.mimetype);
 
     return this.prisma.$transaction(async (tx) => {
-      const booking = await this.bookings.lockForPayment(tx, bookingId);
-      if (booking.status !== 'HELD') throw new ApiError('CONFLICT', 'Offline payments can be recorded for held seats only.', HttpStatus.CONFLICT, { status: booking.status });
+      const { booking, due } = await check(tx);
       const paidAt = new Date(`${input.paidAt}T12:00:00Z`);
       const payment = await tx.payment.create({
         data: {
           bookingId,
-          amountMinor: booking.totalMinor,
+          amountMinor: amount,
           currency: booking.currency,
           method: 'OFFLINE_TRANSFER',
           status: 'SUCCESS',
-          // Paid in full to the operator: Hajjly's fee is collected from the operator, flagged in reconciliation.
-          operatorShareMinor: booking.totalMinor,
-          hajjlyFeeMinor: booking.serviceFeeMinor,
+          // The whole amount went to the operator: Hajjly's fee is collected from the operator, flagged in reconciliation.
+          operatorShareMinor: amount,
+          hajjlyFeeMinor: due.hajjlyFeeMinor,
           proofFileKey: proofKey,
           recordedById,
           paidAt,
@@ -213,8 +250,8 @@ export class PaymentsService {
         },
       });
       await this.audit.record(tx, { action: 'OFFLINE_PAYMENT_RECORDED', entityType: 'Payment', entityId: payment.id, after: { bookingId, amountMinor: payment.amountMinor, bankReference: input.bankReference, proofKey } });
-      const outcome = await this.bookings.markPaid(tx, bookingId, paidAt);
-      if (outcome !== 'PAID') throw new ApiError('CONFLICT', 'The booking could not be marked paid.', HttpStatus.CONFLICT);
+      const outcome = await this.bookings.takePayment(tx, bookingId, payment, paidAt);
+      if (outcome.result !== 'PAID') throw new ApiError('CONFLICT', 'The booking could not be marked paid.', HttpStatus.CONFLICT);
       await this.outbox.write(tx, { eventType: 'payment.succeeded', aggregateType: 'Payment', aggregateId: payment.id, payload: { paymentId: payment.id, bookingId, amountMinor: payment.amountMinor, offline: true } });
       return payment;
     });
@@ -227,6 +264,7 @@ export class PaymentsService {
       method: p.method,
       status: p.status,
       amountMinor: p.amountMinor.toString(),
+      chargeMinor: p.chargeMinor.toString(),
       reference: p.providerReference,
       receiptNumber: p.receiptNumber,
       paidAt: p.paidAt?.toISOString() ?? null,
@@ -237,29 +275,29 @@ export class PaymentsService {
   // ------------------------------------------------------------ Helpers
 
   /** Refund owed for money we cannot keep. Executed by the refund flow (M6). */
-  private async requireRefund(tx: Tx, payment: Payment, reason: string): Promise<void> {
+  private async requireRefund(tx: Tx, payment: Payment, reason: string, amountMinor = payment.amountMinor): Promise<void> {
     const refund = await tx.refund.create({
       data: {
         bookingId: payment.bookingId,
         paymentId: payment.id,
-        amountMinor: payment.amountMinor,
+        amountMinor,
         reason,
         calculation: {
           cause: 'PAYMENT_ISSUE',
-          amountMinor: payment.amountMinor.toString(),
-          packageRefundMinor: payment.amountMinor.toString(),
+          amountMinor: amountMinor.toString(),
+          packageRefundMinor: amountMinor.toString(),
           serviceFeeRefundMinor: '0',
           daysBeforeDeparture: 0,
           rule: null,
           operatorCostsMinor: null,
           capped: false,
-          explanation: `The payment could not be honoured (${reason}), so it is refunded in full.`,
+          explanation: `The payment could not be honoured (${reason}), so it is refunded.`,
         } satisfies RefundCalculation,
         initiatedById: null,
       },
     });
-    await this.audit.record(tx, { action: 'REFUND_REQUESTED', entityType: 'Refund', entityId: refund.id, after: { paymentId: payment.id, amountMinor: payment.amountMinor, reason } });
-    await this.outbox.write(tx, { eventType: 'refund.requested', aggregateType: 'Refund', aggregateId: refund.id, payload: { refundId: refund.id, paymentId: payment.id, bookingId: payment.bookingId, reason } });
+    await this.audit.record(tx, { action: 'REFUND_REQUESTED', entityType: 'Refund', entityId: refund.id, after: { paymentId: payment.id, amountMinor, reason } });
+    await this.outbox.write(tx, { eventType: 'refund.requested', aggregateType: 'Refund', aggregateId: refund.id, payload: { refundId: refund.id, paymentId: payment.id, bookingId: payment.bookingId, amountMinor: amountMinor.toString(), reason } });
   }
 
   /** HJL-RCT-2027-000123 (TRD 7.4). */

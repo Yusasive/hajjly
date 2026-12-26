@@ -14,7 +14,7 @@ export function BookAction({ cohortId, slug, access, bookable }: { cohortId: str
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; bookingId?: string }>();
   const here = `/cohorts/${slug}`;
-  const label = access === 'APPLICATION' ? 'Apply for a seat' : 'Reserve a seat';
+  const label = access === 'APPLICATION' ? 'Apply to join' : 'Reserve a seat';
 
   if (!bookable) return <Button block disabled>Not taking bookings</Button>;
   if (me.data && me.data.role !== 'TRAVELLER') return <p className="text-center text-sm text-ink/60">Signed in as staff. Travellers book from their own account.</p>;

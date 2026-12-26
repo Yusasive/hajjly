@@ -5,7 +5,7 @@ import { AuditService } from '../../platform/audit/audit.service';
 import { ApiError } from '../../platform/http/api-error';
 import { OutboxService } from '../../platform/outbox/outbox.service';
 import { PrismaService } from '../../platform/prisma/prisma.service';
-import { BookingsService } from '../booking';
+import { BookingsService, mayAct } from '../booking';
 import type { AuthUser } from '../identity';
 import { SupportThreadStateMachine } from './support-thread.state-machine';
 
@@ -29,7 +29,7 @@ export class SupportService {
   async create(userId: string, input: { subject: string; body: string; bookingId?: string }): Promise<SupportThreadView> {
     if (input.bookingId) {
       const b = await this.bookings.fileContext(input.bookingId);
-      if (!b || b.userId !== userId) throw new ApiError('VALIDATION_FAILED', 'That booking is not yours.', HttpStatus.BAD_REQUEST, { fields: { bookingId: ['Not your booking'] } });
+      if (!b || !mayAct(b, userId)) throw new ApiError('VALIDATION_FAILED', 'That booking is not yours.', HttpStatus.BAD_REQUEST, { fields: { bookingId: ['Not your booking'] } });
     }
     const open = await this.prisma.supportThread.count({ where: { userId, status: { not: 'RESOLVED' } } });
     if (open >= 10) throw new ApiError('RATE_LIMITED', 'You have 10 open requests. Please reply in one of those.', HttpStatus.TOO_MANY_REQUESTS);

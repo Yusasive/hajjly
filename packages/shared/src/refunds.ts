@@ -27,8 +27,8 @@ export function describeRefundSchedule(schedule: RefundRule[]): string[] {
 
 // ------------------------------------------------------------------ Refund calculator (TRD 7.6, PRD 7.4)
 
-/** Why money goes back. Everything but TRAVELLER and VISA_REFUSED is a full refund. */
-export const REFUND_CAUSES = ['TRAVELLER', 'COHORT_CANCELLED', 'VISA_REFUSED', 'OPERATOR_REJECTED', 'PAYMENT_ISSUE'] as const;
+/** Why money goes back. TRAVELLER and VISA_REFUSED keep the operator's costs; PRICE_DIFFERENCE follows a move to a cheaper trip. */
+export const REFUND_CAUSES = ['TRAVELLER', 'COHORT_CANCELLED', 'VISA_REFUSED', 'OPERATOR_REJECTED', 'PAYMENT_ISSUE', 'PRICE_DIFFERENCE'] as const;
 export type RefundCause = (typeof REFUND_CAUSES)[number];
 
 export const REFUND_STATUSES = ['REQUESTED', 'APPROVED', 'PROCESSING', 'COMPLETED', 'FAILED', 'REJECTED'] as const;
@@ -46,6 +46,8 @@ export interface RefundInput {
   paidMinor: bigint;
   /** Earlier refunds that are not rejected or failed. */
   alreadyRefundedMinor: bigint;
+  /** Visa costs of earlier trips on this seat, already spent and not refundable. */
+  spentMinor?: bigint;
   /** YYYY-MM-DD */
   departureDate: string;
   at: Date;
@@ -62,6 +64,8 @@ export interface RefundCalculation {
   /** The schedule row used, for TRAVELLER refunds. */
   rule: RefundRule | null;
   operatorCostsMinor: string | null;
+  /** What was paid and does not come back (not counting transaction charges). Missing on older refunds. */
+  keptMinor?: string;
   /** True when the result was reduced to what is left after earlier refunds. */
   capped: boolean;
   explanation: string;
@@ -104,6 +108,14 @@ export function calculateRefund(i: RefundInput): RefundCalculation {
         PAYMENT_ISSUE: 'The payment could not be honoured, so it is refunded in full.',
       }[i.cause];
       break;
+    case 'PRICE_DIFFERENCE': {
+      // The seat is kept: only what was paid above its price goes back.
+      const over = i.paidMinor - i.alreadyRefundedMinor - (i.spentMinor ?? 0n) - i.packagePriceMinor - i.serviceFeeMinor;
+      pkg = over > 0n ? over : 0n;
+      fee = 0n;
+      explanation = 'Your new trip costs less, so the difference is refunded.';
+      break;
+    }
     case 'VISA_REFUSED': {
       const costs = i.operatorCostsMinor ?? 0n;
       pkg = i.packagePriceMinor > costs ? i.packagePriceMinor - costs : 0n;
@@ -123,9 +135,16 @@ export function calculateRefund(i: RefundInput): RefundCalculation {
     }
   }
 
-  const left = i.paidMinor - i.alreadyRefundedMinor;
+  const left = i.paidMinor - i.alreadyRefundedMinor - (i.spentMinor ?? 0n);
   const wanted = pkg + fee;
-  const amount = wanted > left ? (left > 0n ? left : 0n) : wanted;
+  // Part-paid seats: the operator's costs are fixed by the full price, so they come out of what was paid.
+  const total = i.packagePriceMinor + i.serviceFeeMinor;
+  const keepsCosts = i.cause === 'TRAVELLER' || i.cause === 'VISA_REFUSED';
+  const kept = keepsCosts ? total - wanted : 0n;
+  const available = left > kept ? left - kept : 0n;
+  const amount = wanted > available ? available : wanted;
+  if (i.spentMinor) explanation += ` Visa costs of ${naira(i.spentMinor)} already spent on an earlier trip don’t come back.`;
+  const partPaid = keepsCosts && i.paidMinor - (i.spentMinor ?? 0n) < total;
   return {
     cause: i.cause,
     amountMinor: amount.toString(),
@@ -134,7 +153,8 @@ export function calculateRefund(i: RefundInput): RefundCalculation {
     daysBeforeDeparture: days,
     rule,
     operatorCostsMinor: i.cause === 'VISA_REFUSED' ? (i.operatorCostsMinor ?? 0n).toString() : null,
+    keptMinor: (left > amount ? left - amount : 0n).toString(),
     capped: amount < wanted,
-    explanation: amount < wanted ? `${explanation} Limited to ${naira(amount)}, what is left after earlier refunds.` : explanation,
+    explanation: partPaid ? `${explanation} The rest of the price, ${naira(kept)}, comes out of what was paid.` : amount < wanted && i.cause !== 'PRICE_DIFFERENCE' && i.alreadyRefundedMinor > 0n ? `${explanation} Limited to ${naira(amount)}, what is left after earlier refunds.` : explanation,
   };
 }

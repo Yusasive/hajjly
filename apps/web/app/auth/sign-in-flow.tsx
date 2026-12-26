@@ -1,7 +1,7 @@
 'use client';
 
-import type { CodeRequestResult, MfaChallenge, RegisterResult, SessionResult, SignInResult } from '@hajjly/shared';
-import { Button, Card, Field, Notice } from '@hajjly/ui';
+import type { CodeRequestResult, MfaChallenge, SessionResult, SignInResult } from '@hajjly/shared';
+import { Button, Field, Notice } from '@hajjly/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
@@ -10,21 +10,29 @@ import { api, ApiClientError } from '@/lib/api';
 import { applyServerErrors } from '@/lib/form-errors';
 import { homeFor } from '@/lib/routing';
 import { meQueryKey } from '@/lib/session';
+import { CodeInput } from './code-input';
 import { GoogleSsoButton } from './google-sso-button';
 import { MfaStep } from './mfa-step';
 
 type Step =
-  | { kind: 'auth'; mode: 'signin' | 'signup'; notice?: string }
-  | { kind: 'verify'; email: string; resendAt: number }
-  | { kind: 'forgot'; email?: string }
-  | { kind: 'reset'; email: string; resendAt: number }
+  | { kind: 'email'; email?: string }
+  | { kind: 'code'; email: string; resendAt: number }
   | { kind: 'mfa'; challenge: MfaChallenge };
 
+const messageOf = (err: unknown) => (err instanceof ApiClientError ? err.message : 'Something went wrong. Please try again.');
+
+/** Emails a code and returns when the next one can be requested. */
+async function requestCode(email: string): Promise<number> {
+  const sent = await api<CodeRequestResult>('/auth/code/request', { method: 'POST', body: { email } });
+  return Date.now() + sent.resendAfterSeconds * 1000;
+}
+
+/** One flow for signing up and signing in: email, then code. Staff, operators and anyone with two-step sign-in then use their authenticator. */
 export function SignInFlow() {
   const router = useRouter();
   const next = useSearchParams().get('next');
   const queryClient = useQueryClient();
-  const [step, setStep] = useState<Step>({ kind: 'auth', mode: 'signin' });
+  const [step, setStep] = useState<Step>({ kind: 'email' });
 
   const completeSession = useCallback(
     (session: SessionResult) => {
@@ -34,179 +42,64 @@ export function SignInFlow() {
     [next, queryClient, router],
   );
 
-  return (
-    <Card>
-      {step.kind === 'auth' && (
-        <AuthStep
-          mode={step.mode}
-          notice={step.notice}
-          onModeChange={(mode) => setStep({ kind: 'auth', mode })}
-          onSession={completeSession}
-          onMfa={(challenge) => setStep({ kind: 'mfa', challenge })}
-          onVerifyNeeded={(email, resendAfter) => setStep({ kind: 'verify', email, resendAt: Date.now() + resendAfter * 1000 })}
-          onForgot={(email) => setStep({ kind: 'forgot', email })}
-        />
-      )}
-      {step.kind === 'verify' && (
-        <VerifyEmailStep
-          email={step.email}
-          resendAt={step.resendAt}
-          onBack={() => setStep({ kind: 'auth', mode: 'signin' })}
-          onResent={(resendAt) => setStep({ ...step, resendAt })}
-          onSession={completeSession}
-        />
-      )}
-      {step.kind === 'forgot' && (
-        <ForgotPasswordStep
-          defaultEmail={step.email}
-          onBack={() => setStep({ kind: 'auth', mode: 'signin' })}
-          onSent={(email, resendAfter) => setStep({ kind: 'reset', email, resendAt: Date.now() + resendAfter * 1000 })}
-        />
-      )}
-      {step.kind === 'reset' && (
-        <ResetPasswordStep
-          email={step.email}
-          resendAt={step.resendAt}
-          onBack={() => setStep({ kind: 'auth', mode: 'signin' })}
-          onResent={(resendAt) => setStep({ ...step, resendAt })}
-          onDone={() => setStep({ kind: 'auth', mode: 'signin', notice: 'Password updated. Sign in with your new password.' })}
-        />
-      )}
-      {step.kind === 'mfa' && <MfaStep challenge={step.challenge} onRestart={() => setStep({ kind: 'auth', mode: 'signin' })} />}
-    </Card>
-  );
+  const onResult = useCallback((result: SignInResult) => (result.kind === 'MFA_REQUIRED' ? setStep({ kind: 'mfa', challenge: result }) : completeSession(result)), [completeSession]);
+
+  if (step.kind === 'mfa') return <MfaStep challenge={step.challenge} onSession={completeSession} onRestart={() => setStep({ kind: 'email' })} />;
+  if (step.kind === 'code') {
+    return (
+      <CodeStep
+        email={step.email}
+        resendAt={step.resendAt}
+        onResent={(resendAt) => setStep({ ...step, resendAt })}
+        onBack={() => setStep({ kind: 'email', email: step.email })}
+        onResult={onResult}
+      />
+    );
+  }
+  return <EmailStep defaultEmail={step.email} onResult={onResult} onSent={(email, resendAt) => setStep({ kind: 'code', email, resendAt })} />;
 }
 
-function AuthStep({
-  mode,
-  notice,
-  onModeChange,
-  onSession,
-  onMfa,
-  onVerifyNeeded,
-  onForgot,
+function EmailStep({
+  defaultEmail,
+  onSent,
+  onResult,
 }: {
-  mode: 'signin' | 'signup';
-  notice?: string;
-  onModeChange: (mode: 'signin' | 'signup') => void;
-  onSession: (session: SessionResult) => void;
-  onMfa: (challenge: MfaChallenge) => void;
-  onVerifyNeeded: (email: string, resendAfter: number) => void;
-  onForgot: (email?: string) => void;
+  defaultEmail?: string;
+  onSent: (email: string, resendAt: number) => void;
+  onResult: (result: SignInResult) => void;
 }) {
   const [serverError, setServerError] = useState<string>();
-  const [unverifiedEmail, setUnverifiedEmail] = useState<string>();
-  const form = useForm<{ email: string; password: string; firstName: string; lastName: string }>({
-    defaultValues: { email: '', password: '', firstName: '', lastName: '' },
-  });
+  const form = useForm<{ email: string }>({ defaultValues: { email: defaultEmail ?? '' } });
 
   const submit = form.handleSubmit(async (values) => {
     setServerError(undefined);
-    setUnverifiedEmail(undefined);
     const email = values.email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       form.setError('email', { message: 'Enter a valid email address.' });
       return;
     }
-
-    if (mode === 'signin') {
-      try {
-        const result = await api<SignInResult>('/auth/login', { method: 'POST', body: { email, password: values.password } });
-        if (result.kind === 'MFA_REQUIRED') {
-          onMfa(result);
-          return;
-        }
-        onSession(result);
-      } catch (err) {
-        if (err instanceof ApiClientError && err.code === 'EMAIL_NOT_VERIFIED') {
-          setUnverifiedEmail(email);
-          setServerError(err.message);
-          return;
-        }
-        setServerError(applyServerErrors(err, form.setError, ['email', 'password']));
-      }
-      return;
-    }
-
     try {
-      const res = await api<RegisterResult>('/auth/register', {
-        method: 'POST',
-        body: {
-          email,
-          password: values.password,
-          ...(values.firstName.trim() ? { firstName: values.firstName.trim() } : {}),
-          ...(values.lastName.trim() ? { lastName: values.lastName.trim() } : {}),
-        },
-      });
-      onVerifyNeeded(res.email, res.resendAfterSeconds);
+      onSent(email, await requestCode(email));
     } catch (err) {
-      setServerError(applyServerErrors(err, form.setError, ['email', 'password', 'firstName', 'lastName']));
+      // A code went to this address less than a minute ago: let them type it in.
+      if (err instanceof ApiClientError && err.code === 'OTP_RESEND_TOO_SOON') {
+        onSent(email, Date.now() + Number(err.details.retryAfterSeconds ?? 60) * 1000);
+        return;
+      }
+      setServerError(applyServerErrors(err, form.setError, ['email']));
     }
   });
-
-  const resendAndVerify = async () => {
-    if (!unverifiedEmail) return;
-    try {
-      const res = await api<CodeRequestResult>('/auth/verify-email/resend', { method: 'POST', body: { email: unverifiedEmail } });
-      onVerifyNeeded(unverifiedEmail, res.resendAfterSeconds);
-    } catch (err) {
-      setServerError(err instanceof ApiClientError ? err.message : 'Could not send verification code.');
-    }
-  };
 
   return (
     <div className="flex flex-col gap-6">
       <div>
-        <h1 className="text-3xl font-semibold">{mode === 'signin' ? 'Sign in to Hajjly' : 'Create your account'}</h1>
-        <p className="mt-2 text-ink/70">
-          {mode === 'signin'
-            ? 'Use your email and password, or continue with Google.'
-            : 'Sign up with email and password, or continue with Google.'}
-        </p>
+        <h1 className="text-[clamp(38px,4vw,54px)]">Welcome to Hajjly</h1>
+        <p className="mt-2 text-ink/70">Sign in or create an account. There’s no password to remember.</p>
       </div>
 
-      <div role="tablist" aria-label="Authentication mode" className="grid grid-cols-2 gap-2 rounded-xl bg-sand-100 p-1">
-        {(['signin', 'signup'] as const).map((m) => (
-          <button
-            key={m}
-            type="button"
-            role="tab"
-            aria-selected={mode === m}
-            onClick={() => {
-              onModeChange(m);
-              setServerError(undefined);
-              setUnverifiedEmail(undefined);
-              form.clearErrors();
-            }}
-            className={`min-h-11 rounded-lg text-sm font-medium ${mode === m ? 'bg-white text-ink shadow-sm' : 'text-ink/80'}`}
-          >
-            {m === 'signin' ? 'Sign in' : 'Create account'}
-          </button>
-        ))}
-      </div>
-
-      {notice && <Notice tone="success">{notice}</Notice>}
+      <GoogleSsoButton onSuccess={onResult} onError={setServerError} />
 
       <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-        {mode === 'signup' && (
-          <div className="grid grid-cols-2 gap-3">
-            <Field
-              label="First name"
-              autoComplete="given-name"
-              placeholder="Aisha"
-              error={form.formState.errors.firstName?.message}
-              {...form.register('firstName')}
-            />
-            <Field
-              label="Last name"
-              autoComplete="family-name"
-              placeholder="Bello"
-              error={form.formState.errors.lastName?.message}
-              {...form.register('lastName')}
-            />
-          </div>
-        )}
-
         <Field
           label="Email address"
           type="email"
@@ -216,65 +109,32 @@ function AuthStep({
           error={form.formState.errors.email?.message}
           {...form.register('email', { required: 'Enter your email address.' })}
         />
-
-        <Field
-          label="Password"
-          type="password"
-          autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-          placeholder={mode === 'signup' ? 'At least 8 characters with a number' : '••••••••'}
-          hint={mode === 'signup' ? 'At least 8 characters, including a letter and a number.' : undefined}
-          error={form.formState.errors.password?.message}
-          {...form.register('password', { required: 'Enter your password.' })}
-        />
-
-        {mode === 'signin' && (
-          <div className="flex justify-end">
-            <Button type="button" variant="ghost" className="min-h-0 px-0 text-sm" onClick={() => onForgot(form.getValues('email'))}>
-              Forgot password?
-            </Button>
-          </div>
-        )}
-
-        {serverError && (
-          <Notice tone="error">
-            <div className="flex flex-col gap-2">
-              <span>{serverError}</span>
-              {unverifiedEmail && (
-                <Button type="button" variant="ghost" className="min-h-0 self-start px-0 underline" onClick={resendAndVerify}>
-                  Send verification code to {unverifiedEmail}
-                </Button>
-              )}
-            </div>
-          </Notice>
-        )}
-
+        {serverError && <Notice tone="error">{serverError}</Notice>}
         <Button type="submit" block loading={form.formState.isSubmitting}>
-          {mode === 'signin' ? 'Sign in' : 'Create account'}
+          Email me a code
         </Button>
       </form>
-
-      <GoogleSsoButton onSuccess={onSession} onError={setServerError} />
     </div>
   );
 }
 
-function VerifyEmailStep({
+function CodeStep({
   email,
   resendAt,
-  onBack,
   onResent,
-  onSession,
+  onBack,
+  onResult,
 }: {
   email: string;
   resendAt: number;
-  onBack: () => void;
   onResent: (resendAt: number) => void;
-  onSession: (session: SessionResult) => void;
+  onBack: () => void;
+  onResult: (result: SignInResult) => void;
 }) {
   const [code, setCode] = useState('');
   const [error, setError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -283,24 +143,25 @@ function VerifyEmailStep({
   const waitSeconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
 
   const verify = async (value: string) => {
+    if (submitting) return;
     setSubmitting(true);
     setError(undefined);
     try {
-      const session = await api<SessionResult>('/auth/verify-email', { method: 'POST', body: { email, code: value } });
-      onSession(session);
+      onResult(await api<SignInResult>('/auth/code/verify', { method: 'POST', body: { email, code: value } }));
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Something went wrong.');
+      setError(messageOf(err));
+      setCode('');
       setSubmitting(false);
     }
   };
 
   const resend = async () => {
     setError(undefined);
+    setCode('');
     try {
-      const res = await api<CodeRequestResult>('/auth/verify-email/resend', { method: 'POST', body: { email } });
-      onResent(Date.now() + res.resendAfterSeconds * 1000);
+      onResent(await requestCode(email));
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Something went wrong.');
+      setError(messageOf(err));
     }
   };
 
@@ -310,190 +171,34 @@ function VerifyEmailStep({
       className="flex flex-col gap-6"
       onSubmit={(e) => {
         e.preventDefault();
-        if (/^\d{6}$/.test(code)) void verify(code);
-        else setError('Enter the 6-digit code.');
+        if (code.length === 6) void verify(code);
+        else setError('Enter the six-digit code.');
       }}
     >
       <div>
-        <h1 className="text-3xl font-semibold">Verify your email</h1>
+        <h1 className="text-[clamp(38px,4vw,54px)]">Check your email</h1>
         <p className="mt-2 text-ink/70">
-          We sent a 6-digit verification code to <span className="font-medium text-ink">{email}</span>.
+          Type the six-digit code we just sent to <span className="inline-block max-w-full font-medium break-words text-ink">{email}</span>.
         </p>
       </div>
 
-      <Field
-        label="6-digit code"
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        maxLength={6}
-        autoFocus
-        value={code}
-        className="text-center text-2xl tracking-[0.5em]"
-        onChange={(e) => {
-          const v = e.target.value.replace(/\D/g, '').slice(0, 6);
-          setCode(v);
-          if (v.length === 6 && !submitting) void verify(v);
-        }}
-      />
-
-      {error && <Notice tone="error">{error}</Notice>}
+      <CodeInput value={code} onChange={setCode} onComplete={verify} errorId={error ? 'code-error' : undefined} />
+      {error && (
+        <div id="code-error">
+          <Notice tone="error">{error}</Notice>
+        </div>
+      )}
 
       <Button type="submit" block loading={submitting}>
-        Verify and continue
+        Continue
       </Button>
 
-      <div className="flex items-center justify-between text-sm">
-        <Button type="button" variant="ghost" className="min-h-0 px-0" onClick={onBack}>
-          Back to sign in
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <Button type="button" variant="ghost" className="px-0 underline" disabled={waitSeconds > 0} onClick={resend}>
+          {waitSeconds > 0 ? `Send a new code in ${waitSeconds}s` : 'Send a new code'}
         </Button>
-        <Button type="button" variant="ghost" className="min-h-0 px-0" disabled={waitSeconds > 0} onClick={resend}>
-          {waitSeconds > 0 ? `Resend in ${waitSeconds}s` : 'Resend code'}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function ForgotPasswordStep({
-  defaultEmail,
-  onBack,
-  onSent,
-}: {
-  defaultEmail?: string;
-  onBack: () => void;
-  onSent: (email: string, resendAfter: number) => void;
-}) {
-  const [serverError, setServerError] = useState<string>();
-  const form = useForm<{ email: string }>({ defaultValues: { email: defaultEmail ?? '' } });
-
-  const submit = form.handleSubmit(async ({ email: raw }) => {
-    setServerError(undefined);
-    const email = raw.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      form.setError('email', { message: 'Enter a valid email address.' });
-      return;
-    }
-    try {
-      const res = await api<CodeRequestResult>('/auth/password/forgot', { method: 'POST', body: { email } });
-      onSent(email, res.resendAfterSeconds);
-    } catch (err) {
-      setServerError(applyServerErrors(err, form.setError, ['email']));
-    }
-  });
-
-  return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-3xl font-semibold">Reset your password</h1>
-        <p className="mt-2 text-ink/70">Enter your email address and we will send you a 6-digit reset code.</p>
-      </div>
-
-      <Field
-        label="Email address"
-        type="email"
-        inputMode="email"
-        autoComplete="email"
-        placeholder="you@example.com"
-        error={form.formState.errors.email?.message}
-        {...form.register('email', { required: 'Enter your email address.' })}
-      />
-
-      {serverError && <Notice tone="error">{serverError}</Notice>}
-
-      <Button type="submit" block loading={form.formState.isSubmitting}>
-        Send reset code
-      </Button>
-
-      <Button type="button" variant="ghost" className="min-h-0 self-start px-0 text-sm" onClick={onBack}>
-        Back to sign in
-      </Button>
-    </form>
-  );
-}
-
-function ResetPasswordStep({
-  email,
-  resendAt,
-  onBack,
-  onResent,
-  onDone,
-}: {
-  email: string;
-  resendAt: number;
-  onBack: () => void;
-  onResent: (resendAt: number) => void;
-  onDone: () => void;
-}) {
-  const [serverError, setServerError] = useState<string>();
-  const [now, setNow] = useState(Date.now());
-  const form = useForm<{ code: string; newPassword: string }>({ defaultValues: { code: '', newPassword: '' } });
-
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const waitSeconds = Math.max(0, Math.ceil((resendAt - now) / 1000));
-
-  const submit = form.handleSubmit(async ({ code, newPassword }) => {
-    setServerError(undefined);
-    try {
-      await api<void>('/auth/password/reset', { method: 'POST', body: { email, code: code.trim(), newPassword } });
-      onDone();
-    } catch (err) {
-      setServerError(applyServerErrors(err, form.setError, ['code', 'newPassword']));
-    }
-  });
-
-  const resend = async () => {
-    setServerError(undefined);
-    try {
-      const res = await api<CodeRequestResult>('/auth/password/forgot', { method: 'POST', body: { email } });
-      onResent(Date.now() + res.resendAfterSeconds * 1000);
-    } catch (err) {
-      setServerError(err instanceof ApiClientError ? err.message : 'Something went wrong.');
-    }
-  };
-
-  return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-5">
-      <div>
-        <h1 className="text-3xl font-semibold">Set a new password</h1>
-        <p className="mt-2 text-ink/70">
-          Enter the 6-digit code sent to <span className="font-medium text-ink">{email}</span> and choose a new password.
-        </p>
-      </div>
-
-      <Field
-        label="6-digit reset code"
-        inputMode="numeric"
-        autoComplete="one-time-code"
-        maxLength={6}
-        placeholder="123456"
-        error={form.formState.errors.code?.message}
-        {...form.register('code', { required: 'Enter the 6-digit reset code.' })}
-      />
-
-      <Field
-        label="New password"
-        type="password"
-        autoComplete="new-password"
-        hint="At least 8 characters, including a letter and a number."
-        error={form.formState.errors.newPassword?.message}
-        {...form.register('newPassword', { required: 'Enter a new password.' })}
-      />
-
-      {serverError && <Notice tone="error">{serverError}</Notice>}
-
-      <Button type="submit" block loading={form.formState.isSubmitting}>
-        Reset password
-      </Button>
-
-      <div className="flex items-center justify-between text-sm">
-        <Button type="button" variant="ghost" className="min-h-0 px-0" onClick={onBack}>
-          Back to sign in
-        </Button>
-        <Button type="button" variant="ghost" className="min-h-0 px-0" disabled={waitSeconds > 0} onClick={resend}>
-          {waitSeconds > 0 ? `Resend in ${waitSeconds}s` : 'Resend code'}
+        <Button type="button" variant="ghost" className="px-0 underline" onClick={onBack}>
+          Use a different way
         </Button>
       </div>
     </form>

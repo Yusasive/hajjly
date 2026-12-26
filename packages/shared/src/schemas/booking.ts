@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_PAYMENTS, PLAN_INTERVALS } from '../payment-plan';
 import { travellerStageAction, type Stage } from '../fulfilment';
 import type { RefundCalculation, RefundStatus } from '../refunds';
 import type { Money } from '../money';
@@ -33,13 +34,113 @@ export type ApplicationDecision = z.input<typeof applicationDecisionSchema>;
 export const cancelBookingSchema = z.object({ reason: z.string().trim().max(300).optional() });
 
 /** PRD 7.1 rule 5: terms are accepted, by version, before any payment is requested. */
-export const acceptTermsSchema = z.object({ termsVersion: z.number().int().min(1) });
+export const planChoiceSchema = z.union([
+  z.strictObject({ payments: z.number().int().min(1).max(MAX_PAYMENTS) }),
+  z.strictObject({ everyDays: z.literal(PLAN_INTERVALS) }),
+]);
+/** Accepting the terms also fixes the payment dates. No plan means one payment. */
+export const acceptTermsSchema = z.object({ termsVersion: z.number().int().min(1), plan: planChoiceSchema.default({ payments: 1 }) });
+
+/** After a missed payment: confirm the new trip, or take another one. */
+export const moveSchema = z.object({ cohortId: z.uuid(), termsVersion: z.number().int().min(1), plan: planChoiceSchema });
+
+export interface InstalmentView {
+  id: string;
+  number: number;
+  /** YYYY-MM-DD, in Lagos. */
+  dueDate: string;
+  amount: Money;
+  /** The payment provider's charge if this is paid on its own (Hajjly adds nothing to it). */
+  charge: Money;
+  paidAt: string | null;
+  /** The payment that covered it. One payment can cover several. */
+  paymentId: string | null;
+}
+
+export interface PaymentPlanView {
+  instalments: InstalmentView[];
+  /** Everything paid towards this seat, with what moved over from an earlier batch. */
+  paid: Money;
+  left: Money;
+  /** The charge for paying everything left at once. */
+  chargeForAll: Money;
+  /** Paid for an earlier batch and moved here. */
+  carried: Money;
+  timeRequest: { askedAt: string; reason: string; payBy: string; dueDate: string; status: 'PENDING' | 'APPROVED' | 'DECLINED'; note: string | null } | null;
+}
+
+export interface PaymentRecordView {
+  id: string;
+  /** The provider's reference, as in the return link from checkout. */
+  reference: string | null;
+  receiptNumber: string | null;
+  receiptReady: boolean;
+  amount: Money;
+  charge: Money;
+  paidAt: string;
+}
+
+/** Set on a booking that came from, or is waiting for, a move to another batch. */
+export interface BookingMoveView {
+  /** CHOOSE: no seat until the traveller picks a trip. CONFIRM: we picked the next batch. DONE: dates agreed. */
+  state: 'CHOOSE' | 'CONFIRM' | 'DONE';
+  /** The payment date that was missed. */
+  missedDate: string | null;
+  fromTitle: string;
+  previousTotal: Money;
+  /** Why it moved, or has to. */
+  reason: 'MISSED' | 'COHORT_CANCELLED' | 'CHOSEN';
+  /** COHORT_CANCELLED: the refund starts by itself after this (YYYY-MM-DD). */
+  chooseBy: string | null;
+}
+
+export interface MoveOption {
+  cohortId: string;
+  slug: string;
+  title: string;
+  communityTag: string | null;
+  batchName: string | null;
+  departureDate: string;
+  returnDate: string;
+  operatorName: string;
+  capacity: number;
+  seatsLeft: number;
+  total: Money;
+  termsVersion: number;
+  /** First and last payment dates for what is left (YYYY-MM-DD). */
+  firstPaymentDate: string;
+  finalPaymentDate: string;
+  /** The seat already held for this traveller. */
+  current: boolean;
+}
+
+/** Asking for more time before a payment date. Staff decide. */
+export const timeRequestSchema = z.object({ reason: z.string().trim().min(10, 'Tell us a little more (at least 10 characters).').max(1000), payBy: z.iso.date() });
+export const timeDecisionSchema = z.object({ decision: z.enum(['APPROVE', 'DECLINE']), note: z.string().trim().max(500).optional() });
+export interface TimeRequestView {
+  id: string;
+  bookingId: string;
+  bookingReference: string;
+  traveller: { id: string; name: string };
+  cohortTitle: string;
+  amount: Money;
+  dueDate: string;
+  payBy: string;
+  finalPaymentDate: string;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'DECLINED';
+  note: string | null;
+  createdAt: string;
+}
+
+/** Travellers cancel a paid seat themselves. The refund they were shown must still be right. */
+export const cancelSeatSchema = z.object({ expectedRefundMinor: z.string().regex(/^\d{1,15}$/), code: z.string().trim().max(20).optional() });
 
 export interface BookingView {
   id: string;
   reference: string;
   status: BookingStatus;
-  cohort: { id: string; slug: string; title: string; departureDate: string; returnDate: string; operatorName: string; access: 'OPEN' | 'APPLICATION' };
+  cohort: { id: string; slug: string; title: string; departureDate: string; returnDate: string; operatorName: string; access: 'OPEN' | 'APPLICATION'; communityTag: string | null; batchName: string | null; finalPaymentDate: string };
   /** Copied when the booking was made: later package changes do not affect it. */
   price: PriceBreakdown;
   refundSchedule: RefundRule[];
@@ -55,6 +156,20 @@ export interface BookingView {
   createdAt: string;
   /** Latest successful payment, if any. */
   receiptAvailable: boolean;
+  plan: PaymentPlanView;
+  /** Successful payments, newest first, including those made before a move. */
+  payments: PaymentRecordView[];
+  fullyPaidAt: string | null;
+  move: BookingMoveView | null;
+  /** The booking that replaced this one after a move. */
+  movedToId: string | null;
+  /** Spent on this booking's visa so far. Not refunded after a missed payment or a refusal. */
+  visaCost: Money;
+  /** They can still move to another trip by themselves. */
+  canMove: boolean;
+  /** Whose seat this is: mine, or family I look after. */
+  traveller: { name: string; mine: boolean; relation: string | null };
+  keepTogether: boolean;
   /** Application stage once paid (T-09). */
   stage: Stage | null;
   /** What the traveller should do next, in plain words (TRD 12.3). */
@@ -105,12 +220,16 @@ export function nextActionFor(status: BookingStatus, holdExpiresAt: string | nul
     case 'CANCELLED':
       return 'This booking is cancelled.';
     case 'TRANSFERRED':
-      return 'You were moved to another cohort.';
+      return 'Your seat moved to another batch.';
   }
 }
 
 /** Payment start (P-01). Email is needed for the receipt when the traveller signed up by phone. */
-export const initiatePaymentSchema = z.object({ email: z.email().transform((v) => v.toLowerCase()).optional() });
+export const initiatePaymentSchema = z.object({
+  email: z.email().transform((v) => v.toLowerCase()).optional(),
+  /** The next payment on the plan, or everything left. */
+  pay: z.enum(['NEXT', 'ALL']).default('NEXT'),
+});
 
 export const verifyPaymentSchema = z.object({ reference: z.string().regex(/^[A-Za-z0-9.=-]{6,100}$/) });
 
@@ -159,6 +278,8 @@ export interface RefundQuote {
   calculation: RefundCalculation;
   /** True when a second admin must approve (four-eyes). */
   needsSecondApproval: boolean;
+  /** The provider's charges on those payments. They are never refunded. */
+  charges: Money;
 }
 
 export interface RefundView {

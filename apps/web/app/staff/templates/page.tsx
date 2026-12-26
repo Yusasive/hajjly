@@ -32,7 +32,7 @@ export default function Templates() {
               {items[0]!.essential && <StatusBadge status="ESSENTIAL" />}
             </button>
             {open === key && (
-              <div className="flex flex-col gap-6 border-t border-ink/10 p-5">
+              <div className="ui-rise flex flex-col gap-6 border-t border-ink/10 p-5">
                 {items.map((t) => <TemplateEditor key={t.channel} template={t} />)}
               </div>
             )}
@@ -68,12 +68,16 @@ function TemplateEditor({ template }: { template: TemplateView }) {
         <span className="text-xs text-ink/60">{template.customised ? `Edited, version ${template.version}` : 'Built-in wording'}</span>
       </div>
       {(template.subject !== null || template.channel === 'EMAIL') && <Field label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />}
-      <TextArea label="Message" className="min-h-28" value={body} onChange={(e) => setBody(e.target.value)} hint={`${body.length} characters`} />
+      <TextArea label="Message" className="min-h-28" value={body} onChange={(e) => setBody(e.target.value)} hint={template.channel === 'EMAIL' ? 'A line like “Pay for my seat: {{link}}” becomes the button.' : `${body.length} characters`} />
       <p className="text-xs text-ink/60">Variables: {template.variables.map((v) => `{{${v}}}`).join(' ')}</p>
       {preview && (
         <div className="rounded-xl bg-sand-100 p-4 text-sm">
           {preview.subject && <p className="font-semibold">{preview.subject}</p>}
-          <p className="whitespace-pre-line">{preview.body}</p>
+          {preview.html ? (
+            <iframe title="Email preview" sandbox="" srcDoc={preview.html} className="mt-3 h-[640px] w-full rounded-lg border border-ink/10 bg-white" />
+          ) : (
+            <p className="whitespace-pre-line">{preview.body}</p>
+          )}
         </div>
       )}
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}

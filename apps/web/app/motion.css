@@ -1,0 +1,121 @@
+/*
+ * Motion for the whole app: public site and all three portals. CSS only, except the
+ * scroll reveals (components/brand/reveal.tsx). Calm and short, following the mockups:
+ * things rise into place once, and nothing loops, drifts or bounces.
+ *
+ * Rules: animate opacity, translate and scale. Never leave content hidden if an animation
+ * does not run. Reduced motion is handled once, at the bottom.
+ */
+:root {
+  --ease-out: cubic-bezier(0.22, 0.8, 0.3, 1);
+  --t-fast: 0.18s;
+  --t-base: 0.32s;
+  --t-slow: 0.7s;
+}
+
+@keyframes m-rise { from { opacity: 0; translate: 0 var(--rise, 12px); } }
+@keyframes m-fade { from { opacity: 0; } }
+@keyframes m-drop { from { opacity: 0; translate: 0 -8px; scale: 0.97; } }
+@keyframes m-pop { from { scale: 0.6; opacity: 0; } }
+@keyframes m-grow-x { from { scale: 0 1; } }
+@keyframes m-shake { 20%, 60% { translate: -5px 0; } 40%, 80% { translate: 5px 0; } }
+
+/* ---------- Pages: each block of a new page rises in, one after the other ---------- */
+.tp-area > * > *,
+.op-work > * > *,
+.hb-auth-form .hb-stack > :first-child > * {
+  animation: m-rise var(--t-base) var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 5) * 45ms);
+}
+:is(.tp-area, .op-work) > * > :nth-child(1), .hb-auth-form .hb-stack > :first-child > :nth-child(1) { --i: 0; }
+:is(.tp-area, .op-work) > * > :nth-child(2), .hb-auth-form .hb-stack > :first-child > :nth-child(2) { --i: 1; }
+:is(.tp-area, .op-work) > * > :nth-child(3), .hb-auth-form .hb-stack > :first-child > :nth-child(3) { --i: 2; }
+:is(.tp-area, .op-work) > * > :nth-child(4), .hb-auth-form .hb-stack > :first-child > :nth-child(4) { --i: 3; }
+:is(.tp-area, .op-work) > * > :nth-child(5), .hb-auth-form .hb-stack > :first-child > :nth-child(5) { --i: 4; }
+
+/* A quick load should not flash "Loading…". */
+:is(div, p)[aria-busy='true']:not(:empty) { animation: m-fade var(--t-base) 0.25s backwards; }
+
+/* ---------- Public heroes ---------- */
+.hb-hero-copy > * { --rise: 28px; animation: m-rise var(--t-slow) var(--ease-out) backwards; }
+.hb-hero-copy > :nth-child(2) { animation-delay: 0.09s; }
+.hb-hero-copy > :nth-child(n + 3) { animation-delay: 0.18s; }
+/* Doorways grow from the ground. No fade, so the largest image paints straight away. */
+.hb-hero .hb-arch { transform-origin: bottom; animation: m-door 0.9s var(--ease-out) backwards; }
+.hb-hero .hb-arch:nth-child(2) { animation-delay: 0.12s; }
+@keyframes m-door { from { scale: 0.93; } }
+/* The arm-in-arm border closes up once. */
+.hb-arms { animation: m-arms 1.1s var(--ease-out); }
+@keyframes m-arms { from { background-position-x: calc(50% - 48px); } }
+
+/* Seats fill in when the page opens, and move when the live count changes. */
+@property --taken { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+.hb-seats { transition: --taken 0.6s var(--ease-out); animation: m-seats 1s var(--ease-out) 0.15s backwards; }
+@keyframes m-seats { from { --taken: 0%; } }
+
+/* ---------- Links, buttons and cards ---------- */
+a, summary, select, input, textarea, .hb-chip, .hb-pill, .hb-batch { transition: color var(--t-fast), background-color var(--t-fast), border-color var(--t-fast); }
+.hb-btn, .ui-btn, .tp-b, .op-primary {
+  transition: translate var(--t-fast) var(--ease-out), scale var(--t-fast) var(--ease-out), background-color var(--t-fast), color var(--t-fast), filter var(--t-fast);
+}
+:is(.hb-btn, .tp-b):hover:not(:disabled), .hb .ui-btn:hover:not(:disabled) { translate: 0 -2px; }
+:is(.hb-btn, .ui-btn, .tp-b, .op-primary):active:not(:disabled) { translate: 0 0; scale: 0.98; }
+.hb-card { transition: translate 0.22s var(--ease-out), box-shadow 0.22s var(--ease-out); }
+.hb-card:hover { translate: 0 -4px; box-shadow: 0 18px 40px rgb(6 34 42 / 0.12); }
+.hb-card img { transition: scale 0.6s var(--ease-out); }
+.hb-card:hover img { scale: 1.03; }
+.hb-card-body { position: relative; background: inherit; } /* keeps the scaled photo behind the text */
+.op-work a:is(.op-card, .rounded-2xl) {
+  transition: translate 0.22s var(--ease-out), box-shadow 0.22s var(--ease-out), border-color var(--t-fast), background-color var(--t-fast);
+}
+.op-work a:is(.op-card, .rounded-2xl):hover { translate: 0 -2px; box-shadow: 0 10px 24px rgb(17 62 46 / 0.08); }
+.op-work tbody tr { transition: background-color var(--t-fast); }
+.op-work tbody tr:hover { background-color: #f7faf8; }
+
+/* ---------- Things that open ---------- */
+.hb-menu[open] nav { transform-origin: top right; animation: m-drop var(--t-fast) var(--ease-out); }
+.hb-faq summary span { transition: rotate var(--t-base) var(--ease-out); }
+.hb-faq details[open] summary span { rotate: 45deg; }
+@supports (interpolate-size: allow-keywords) {
+  .hb-faq { interpolate-size: allow-keywords; }
+  .hb-faq details::details-content {
+    height: 0; overflow: clip; opacity: 0;
+    transition: height var(--t-base) var(--ease-out), opacity var(--t-base), content-visibility var(--t-base) allow-discrete;
+  }
+  .hb-faq details[open]::details-content { height: auto; opacity: 1; }
+}
+/* Staff and operator menus on small screens slide over the page. Closed, they are not focusable. */
+.op-shade { opacity: 0; visibility: hidden; transition: opacity var(--t-base), visibility 0s var(--t-base); }
+.op-shade.op-open { opacity: 1; visibility: visible; transition-delay: 0s; }
+
+/* ---------- Feedback ---------- */
+.ui-notice, .ui-error { --rise: -6px; animation: m-rise var(--t-base) var(--ease-out); }
+.ui-pop { animation: m-pop var(--t-base) var(--ease-out); }
+.ui-rise { animation: m-rise var(--t-base) var(--ease-out); }
+.ui-bar, .op-track > span { transform-origin: left; animation: m-grow-x 0.7s var(--ease-out) 0.1s backwards; transition: width 0.4s var(--ease-out); }
+
+.hb-code-boxes span { transition: border-color var(--t-fast); }
+.hb-code-boxes b { font-weight: inherit; animation: m-pop var(--t-fast) var(--ease-out); }
+.hb-code input[aria-invalid='true'] + .hb-code-boxes { animation: m-shake 0.36s ease-in-out; }
+
+/* Traveller dashboard: visa bars draw in, and doorways grow from the ground, one after the other. */
+.tp-bars span { transform-origin: left; animation: m-grow-x 0.35s ease-out backwards; animation-delay: calc(var(--s, 0) * 0.08s); }
+:is(.tp-steps, .tp-doors) .hb-arch { transform-origin: bottom; animation: m-door 0.5s var(--ease-out) backwards; animation-delay: calc(var(--s, 0) * 0.08s); }
+:is(.tp-bars, .tp-steps, .tp-doors) > :nth-child(2) { --s: 1; }
+:is(.tp-bars, .tp-steps, .tp-doors) > :nth-child(3) { --s: 2; }
+:is(.tp-bars, .tp-steps, .tp-doors) > :nth-child(4) { --s: 3; }
+:is(.tp-bars, .tp-steps, .tp-doors) > :nth-child(5) { --s: 4; }
+:is(.tp-bars, .tp-steps, .tp-doors) > :nth-child(6) { --s: 5; }
+
+/* ---------- People who ask their device for less motion get none ---------- */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *:not(.animate-spin), *::before, *::after, *::details-content {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+  .hb-btn:hover, .tp-b:hover, .hb .ui-btn:hover, .hb-card:hover, .hb-card:hover img, .op-work a:hover { translate: none !important; scale: none !important; }
+}

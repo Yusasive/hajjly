@@ -9,6 +9,7 @@ export function CohortFacts({ cohort }: { cohort: CohortAdminView }) {
     ['Package', `${cohort.packageName} · ${cohort.operatorName}`],
     ['Community', communityLabel(cohort.communityTag)],
     ['Joining', cohort.access === 'APPLICATION' ? 'Application' : 'Reserve straight away'],
+    ['Batch', cohort.batch?.name ?? 'None'],
     ['Dates', `${formatDate(cohort.departureDate)} to ${formatDate(cohort.returnDate)}`],
     ['Seats', `${cohort.seatsTaken} taken, ${cohort.seatsPaid} paid, of ${cohort.capacity} (minimum ${cohort.minimumSize})`],
     ['Price', `${money(cohort.price.packagePrice)} + ${money(cohort.price.serviceFee)} fee = ${money(cohort.price.total)}`],

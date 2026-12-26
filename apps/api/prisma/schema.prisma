@@ -99,31 +99,37 @@ enum Stage {
 // ---------------------------------------------------------------- Identity
 
 model User {
-  id            String     @id @default(uuid(7)) @db.Uuid
-  role          Role       @default(TRAVELLER)
-  status        UserStatus @default(ACTIVE)
+  id                   String     @id @default(uuid(7)) @db.Uuid
+  role                 Role       @default(TRAVELLER)
+  status               UserStatus @default(ACTIVE)
   // Null until onboarding: passwordless sign-up verifies the phone or email first.
-  firstName     String?
-  lastName      String?
-  phone         String?    @unique
-  email         String?    @unique
-  passwordHash  String? // scrypt hash for email+password auth; null for Google-only or pending-invite accounts
-  googleSub     String?    @unique // Google OIDC subject ID (travellers only)
-  phoneVerified Boolean    @default(false)
-  emailVerified Boolean    @default(false)
-  profession    String?
-  city          String?
-  interests     String[]
-  communityTags String[]
-  onboardedAt   DateTime?
-  /** Optional channels the user wants (PRD 9). Essential notices ignore this; in-app is always on. */
-  notificationChannels String[] @default(["EMAIL", "SMS", "WHATSAPP"])
-  mfaSecret     String? // KMS envelope-encrypted, staff and operators only
-  operatorId    String?    @db.Uuid
-  operator      Operator?  @relation(fields: [operatorId], references: [id])
-  createdAt     DateTime   @default(now())
-  avatarUrl     String?
-  updatedAt     DateTime   @updatedAt
+  firstName            String?
+  lastName             String?
+  phone                String?    @unique
+  email                String?    @unique
+  passwordHash         String? // unused since passwordless sign-in (TRD 1.9); kept so the change needs no migration
+  googleSub            String?    @unique // Google OIDC subject ID (travellers only)
+  phoneVerified        Boolean    @default(false)
+  emailVerified        Boolean    @default(false)
+  profession           String?
+  city                 String?
+  interests            String[]
+  communityTags        String[]
+  onboardedAt          DateTime?
+  /**
+   * Optional channels the user wants (PRD 9). Essential notices ignore this; in-app is always on.
+   */
+  notificationChannels String[]   @default(["EMAIL", "SMS", "WHATSAPP"])
+  mfaSecret            String? // KMS envelope-encrypted. Required for staff and operators, optional for travellers
+  mfaRecovery          String[]   @default([]) // SHA-256 of a traveller's unused recovery codes
+  operatorId           String?    @db.Uuid
+  operator             Operator?  @relation(fields: [operatorId], references: [id])
+  createdAt            DateTime   @default(now())
+  avatarUrl            String?
+  whatsapp             String? // for the group and urgent calls; not verified, so notices never go there
+  preferences          Json? // language, text size, less data, listen buttons
+  nextOfKin            String? // field-encrypted JSON; pre-fills the form on each booking
+  updatedAt            DateTime   @updatedAt
 
   bookings       Booking[]
   applications   Application[]
@@ -198,10 +204,24 @@ model Package {
   cohorts Cohort[]
 }
 
+/// Cohorts that travel in the same month and share one final payment date, set by an admin.
+model Batch {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  name           String   @unique
+  month          String   @unique // YYYY-MM: every cohort in the batch departs in it
+  finalPaymentAt DateTime // copied to paymentDeadline of the batch's cohorts by BatchesService
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  cohorts Cohort[]
+}
+
 model Cohort {
   id                  String       @id @default(uuid(7)) @db.Uuid
   packageId           String       @db.Uuid
   package             Package      @relation(fields: [packageId], references: [id])
+  batchId             String?      @db.Uuid // null: a departure outside the yearly batches
+  batch               Batch?       @relation(fields: [batchId], references: [id])
   title               String
   slug                String       @unique
   communityTag        String? // null means Open community
@@ -216,7 +236,9 @@ model Cohort {
   applicationDeadline DateTime?
   paymentDeadline     DateTime
   status              CohortStatus @default(DRAFT)
-  groupInviteUrl      String? // envelope-encrypted, shown only to PAID travellers
+  groupInviteUrl      String? // envelope-encrypted, shown once the visa is approved and the traveller asked to join
+  womensInviteUrl     String? // the women's group, the same way
+  tripInfo            Json? // days, flights, hotels, guides and numbers, kept by an admin (TripInfo in @hajjly/shared)
   createdAt           DateTime     @default(now())
   updatedAt           DateTime     @updatedAt
 
@@ -224,6 +246,7 @@ model Cohort {
   applications Application[]
 
   @@index([status, departureDate])
+  @@index([batchId])
 }
 
 // ---------------------------------------------------------------- Booking
@@ -270,24 +293,87 @@ model Booking {
   paidAt                 DateTime?
   cancelledAt            DateTime?
   cancelReason           String?
-  transferredToId        String?       @db.Uuid
+  transferredToId        String?       @db.Uuid // TRANSFERRED: the booking that replaced this one; null until the traveller picks a trip
+  movedFromId            String?       @unique @db.Uuid // the booking this one replaced
+  missedDueAt            DateTime? // TRANSFERRED: the payment date that was missed
+  moveConfirmedAt        DateTime? // the traveller agreed the new trip and dates
+  carriedMinor           BigInt        @default(0) // paid on earlier bookings of this seat; the payments stay on those bookings
+  carriedFeeMinor        BigInt        @default(0) // the service fee share of carriedMinor
+  fullyPaidAt            DateTime? // paidAt is the first payment: the seat is confirmed from then
   currentStage           Stage?
   assignedAgentId        String?       @db.Uuid
   operatorDecision       String? // O-05: CONFIRMED or REJECTED by the operator
   operatorDecisionReason String?
   operatorDecidedAt      DateTime?
   operatorDecidedById    String?       @db.Uuid
+  managerId              String?       @db.Uuid // family: the traveller who added this person and may act for them
+  claimEmail             String? // family: whoever verifies this address takes the booking over
+  relation               String? // family: who they are to the manager
+  keepTogether           Boolean       @default(true) // tell me before my family is split across batches
+  visaCostMinor          BigInt        @default(0) // spent on this booking's visa so far, recorded by the operator
+  spentMinor             BigInt        @default(0) // visa costs of earlier bookings of this seat, taken out of what was paid
+  choiceDueAt            DateTime? // TRANSFERRED by a cancelled cohort: refund by itself after this
+  visaRetryAt            DateTime? // the traveller asked to try the visa again: documents approved before this can be replaced
+  packing                String[]      @default([]) // ticked packing list items
+  groupChoice            String? // MAIN or WOMEN: agreed to share their number with that WhatsApp group
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt
 
-  payments  Payment[]
-  refunds   Refund[]
-  documents Document[]
-  stages    StageEvent[]
+  payments     Payment[]
+  refunds      Refund[]
+  documents    Document[]
+  stages       StageEvent[]
+  instalments  Instalment[]
+  timeRequests TimeRequest[]
+  feedback     TripFeedback?
+  needs        TravellerNeeds?
+  hello        GroupHello?
+  paymentLinks PaymentLink[]
 
   @@index([cohortId, status])
+  @@index([managerId])
+  @@index([claimEmail])
+  @@index([choiceDueAt])
   @@index([status, holdExpiresAt])
   @@index([currentStage])
+}
+
+/// One dated payment for one seat. Each payment is split between the operator and Hajjly as it is made.
+model Instalment {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  bookingId      String    @db.Uuid
+  booking        Booking   @relation(fields: [bookingId], references: [id])
+  sequence       Int
+  dueAt          DateTime // end of the day in Lagos; staff can move it for a genuine reason
+  amountMinor    BigInt
+  hajjlyFeeMinor BigInt // the rest is the operator's share
+  paidAt         DateTime?
+  paymentId      String?   @db.Uuid
+  payment        Payment?  @relation(fields: [paymentId], references: [id])
+  remindedDays   Int       @default(99) // the last reminder sent: 7, 3 or 1 days before
+  createdAt      DateTime  @default(now())
+
+  @@unique([bookingId, sequence])
+  @@index([paidAt, dueAt])
+}
+
+/// A traveller asking for more time before a payment date. Pending until staff decide.
+model TimeRequest {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  bookingId    String    @db.Uuid
+  booking      Booking   @relation(fields: [bookingId], references: [id])
+  instalmentId String    @db.Uuid
+  reason       String
+  dueAt        DateTime // the date when they asked
+  payBy        DateTime
+  approved     Boolean?
+  note         String?
+  decidedById  String?   @db.Uuid
+  decidedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([bookingId, createdAt])
+  @@index([decidedAt])
 }
 
 // ---------------------------------------------------------------- Money
@@ -296,7 +382,8 @@ model Payment {
   id                 String        @id @default(uuid(7)) @db.Uuid
   bookingId          String        @db.Uuid // NOT NULL: no payment without a booking
   booking            Booking       @relation(fields: [bookingId], references: [id])
-  amountMinor        BigInt
+  amountMinor        BigInt // towards the seat
+  chargeMinor        BigInt        @default(0) // the provider's charge, added on top at cost and never refunded
   currency           String
   method             PaymentMethod
   provider           String? // paystack, flutterwave
@@ -308,15 +395,36 @@ model Payment {
   recordedById       String?       @db.Uuid // offline payments
   receiptNumber      String?       @unique
   receiptFileKey     String? // S3 key of the receipt PDF
+  linkId             String?       @db.Uuid // paid by someone else through a payment link
+  link               PaymentLink?  @relation(fields: [linkId], references: [id])
+  payerName          String?
   customerEmail      String? // receipt email (Paystack requires one; phone-only travellers give it at checkout)
   rawProviderData    Json?
   paidAt             DateTime?
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
 
-  refunds Refund[]
+  refunds     Refund[]
+  instalments Instalment[]
 
   @@index([status, createdAt])
+}
+
+/// A link that lets family or friends make one payment on someone's plan, without an account.
+model PaymentLink {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  token        String    @unique
+  bookingId    String    @db.Uuid
+  booking      Booking   @relation(fields: [bookingId], references: [id])
+  instalmentId String    @db.Uuid
+  forName      String
+  note         String?
+  disabledAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  payments Payment[]
+
+  @@index([bookingId])
 }
 
 model Refund {
@@ -420,7 +528,44 @@ model StageEvent {
   @@index([bookingId, createdAt])
 }
 
+/// Support and room wishes, shared with the operator only while the traveller agrees. Deleted 90 days after the trip.
+model TravellerNeeds {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  bookingId   String    @unique @db.Uuid
+  booking     Booking   @relation(fields: [bookingId], references: [id])
+  data        String // field-encrypted JSON
+  reply       String? // field-encrypted: what the operator arranged
+  room        String?
+  arranged    Boolean   @default(false)
+  repliedById String?   @db.Uuid
+  repliedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+/// A short introduction, shown to paid travellers of the same cohort.
+model GroupHello {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  bookingId String   @unique @db.Uuid
+  booking   Booking  @relation(fields: [bookingId], references: [id])
+  body      String
+  createdAt DateTime @default(now())
+}
+
 // ---------------------------------------------------------------- Engagement
+
+model TripFeedback {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  bookingId String   @unique @db.Uuid
+  booking   Booking  @relation(fields: [bookingId], references: [id])
+  guide     Int
+  hotels    Int
+  transport Int
+  hajjly    Int
+  comment   String?
+  mayShare  Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
 
 model SupportThread {
   id         String   @id @default(uuid(7)) @db.Uuid
@@ -465,7 +610,9 @@ model Notification {
   userId      String    @db.Uuid
   templateKey String
   channel     String // EMAIL, SMS, WHATSAPP, IN_APP
-  /** Outbox event that caused it: one message per event, user, template and channel (TRD 11.1). */
+  /**
+   * Outbox event that caused it: one message per event, user, template and channel (TRD 11.1).
+   */
   eventId     String?
   essential   Boolean   @default(false)
   payload     Json // template variables

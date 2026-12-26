@@ -1,14 +1,17 @@
 'use client';
 
-import { COMMUNITY_TAGS, type CohortAdminView, type PackageView } from '@hajjly/shared';
+import { COMMUNITY_TAGS, type BatchView, type CohortAdminView, type PackageView } from '@hajjly/shared';
 import { Button, Field, Notice } from '@hajjly/ui';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { api } from '@/lib/api';
 import { applyServerErrors } from '@/lib/form-errors';
-import { COMMUNITY_LABELS, isoToLocal, localToIso } from '@/lib/format';
+import { COMMUNITY_LABELS, isoToLocal, localToIso, longDate, monthName } from '@/lib/format';
 import { Select } from './inputs';
 
 interface FormValues {
+  batchId: string;
   packageId: string;
   title: string;
   communityTag: string;
@@ -22,15 +25,17 @@ interface FormValues {
   paymentDeadline: string;
 }
 
-export type CohortBody = Omit<FormValues, 'applicationDeadline' | 'paymentDeadline'> & { applicationDeadline?: string; paymentDeadline?: string };
+export type CohortBody = Omit<FormValues, 'batchId' | 'applicationDeadline' | 'paymentDeadline'> & { batchId: string | null; applicationDeadline?: string; paymentDeadline?: string };
 
-const FIELDS = ['packageId', 'title', 'communityTag', 'access', 'departureDate', 'returnDate', 'capacity', 'minimumSize', 'holdHours', 'applicationDeadline', 'paymentDeadline'] as const;
+const FIELDS = ['batchId', 'packageId', 'title', 'communityTag', 'access', 'departureDate', 'returnDate', 'capacity', 'minimumSize', 'holdHours', 'applicationDeadline', 'paymentDeadline'] as const;
 
 /** O-03 proposal and A-02 create/edit. Times are entered in the browser's local time. */
 export function CohortForm({ packages, initial, submitLabel, onSubmit }: { packages: PackageView[]; initial?: CohortAdminView; submitLabel: string; onSubmit: (body: CohortBody) => Promise<void> }) {
   const [error, setError] = useState<string>();
+  const batches = useQuery({ queryKey: ['batches'], queryFn: () => api<BatchView[]>('/batches') });
   const form = useForm<FormValues>({
     defaultValues: {
+      batchId: initial?.batch?.id ?? '',
       packageId: initial?.packageId ?? packages[0]?.id ?? '',
       title: initial?.title ?? '',
       communityTag: initial?.communityTag ?? 'OPEN',
@@ -45,6 +50,8 @@ export function CohortForm({ packages, initial, submitLabel, onSubmit }: { packa
     },
   });
   const access = form.watch('access');
+  const batchId = form.watch('batchId');
+  const batch = batches.data?.find((b) => b.id === batchId);
   const err = (k: keyof FormValues) => form.formState.errors[k]?.message;
 
   const submit = form.handleSubmit(async (v) => {
@@ -52,17 +59,19 @@ export function CohortForm({ packages, initial, submitLabel, onSubmit }: { packa
     try {
       await onSubmit({
         ...v,
+        batchId: v.batchId || null,
         capacity: Number(v.capacity),
         minimumSize: Number(v.minimumSize),
         holdHours: Number(v.holdHours),
         applicationDeadline: v.access === 'APPLICATION' ? localToIso(v.applicationDeadline) : undefined,
-        paymentDeadline: localToIso(v.paymentDeadline),
+        paymentDeadline: v.batchId ? undefined : localToIso(v.paymentDeadline),
       });
     } catch (e) {
       setError(applyServerErrors(e, form.setError, FIELDS));
     }
   });
 
+  if (batches.isLoading) return <p aria-busy>Loading…</p>; // the select needs its options before it can show the saved batch
   if (!packages.length) return <Notice>Create a package first: every cohort uses one.</Notice>;
 
   return (
@@ -79,12 +88,18 @@ export function CohortForm({ packages, initial, submitLabel, onSubmit }: { packa
           <option value="OPEN">Reserve straight away</option>
           <option value="APPLICATION">Short application, reviewed by Hajjly</option>
         </Select>
+        <Select label="Batch" error={err('batchId')} {...form.register('batchId')}>
+          <option value="">None, outside the batches</option>
+          {batches.data?.map((b) => <option key={b.id} value={b.id}>{b.name}, {monthName(b.month)}</option>)}
+          {initial?.batch && !batches.data?.some((b) => b.id === initial.batch!.id) && <option value={initial.batch.id}>{initial.batch.name}</option>}
+        </Select>
+        <p className="self-end pb-3 text-sm text-ink/60">{batch ? `Departs in ${monthName(batch.month)}. Final payment by ${longDate(batch.finalPaymentDate)}.` : 'A batch sets the final payment date for you.'}</p>
         <Field label="Departure date" type="date" error={err('departureDate')} {...form.register('departureDate', { required: 'Required' })} />
         <Field label="Return date" type="date" error={err('returnDate')} {...form.register('returnDate', { required: 'Required' })} />
         <Field label="Capacity (seats)" type="number" min={1} error={err('capacity')} {...form.register('capacity', { valueAsNumber: true })} />
         <Field label="Minimum to run" type="number" min={1} hint="Paid seats needed by the payment deadline" error={err('minimumSize')} {...form.register('minimumSize', { valueAsNumber: true })} />
         <Field label="Seat hold (hours)" type="number" min={1} max={168} hint="Time to pay after reserving" error={err('holdHours')} {...form.register('holdHours', { valueAsNumber: true })} />
-        <Field label="Payment deadline" type="datetime-local" error={err('paymentDeadline')} {...form.register('paymentDeadline', { required: 'Required' })} />
+        {!batchId && <Field label="Payment deadline" type="datetime-local" error={err('paymentDeadline')} {...form.register('paymentDeadline', { validate: (v, all) => !!all.batchId || !!v || 'Required' })} />}
         {access === 'APPLICATION' && <Field label="Application deadline" type="datetime-local" error={err('applicationDeadline')} {...form.register('applicationDeadline', { required: 'Required for community cohorts' })} />}
       </div>
       {error && <Notice tone="error">{error}</Notice>}

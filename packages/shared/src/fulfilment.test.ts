@@ -15,7 +15,9 @@ test('next stages follow the transition table and the role', () => {
   assert.deepEqual(nextStagesFor('OPERATOR', 'SENT_TO_OPERATOR'), ['VISA_PROCESSING']);
   assert.deepEqual(nextStagesFor('OPERATOR', 'UNDER_REVIEW'), []);
   assert.deepEqual(nextStagesFor('AGENT', null), []);
-  for (const s of ['READY_TO_TRAVEL', 'VISA_REFUSED'] as const) assert.deepEqual(STAGE_TRANSITIONS[s], []);
+  assert.deepEqual(STAGE_TRANSITIONS.READY_TO_TRAVEL, []);
+  assert.deepEqual(STAGE_TRANSITIONS.VISA_REFUSED, ['UNDER_REVIEW']); // the traveller tries again
+  for (const r of ['AGENT', 'OPERATOR', 'ADMIN'] as const) assert.deepEqual(nextStagesFor(r, 'VISA_REFUSED'), []);
 });
 
 test('files above 5 MB are split into 5 MB parts', () => {

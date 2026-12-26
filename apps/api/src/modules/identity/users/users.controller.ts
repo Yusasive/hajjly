@@ -1,18 +1,22 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
 import {
-  changePasswordSchema,
+  preferencesSchema,
+  profileDetailsSchema,
   recordConsentSchema,
+  twoStepCodeSchema,
   updateAvatarSchema,
   updateProfileSchema,
   type ActiveSessionView,
   type DataExportResponse,
   type MeResponse,
+  type MfaEnrolment,
+  type RecoveryCodes,
+  type TwoStepStatus,
 } from '@hajjly/shared';
-import { ApiError } from '../../../platform/http/api-error';
 import { ZodPipe } from '../../../platform/http/zod.pipe';
 import type { AuthUser } from '../auth/auth.types';
-import { AnyRole, CurrentUser } from '../auth/decorators';
-import { hashPassword, verifyPassword } from '../auth/password';
+import { AnyRole, CurrentUser, Roles } from '../auth/decorators';
+import { MfaService } from '../auth/mfa.service';
 import { SessionService } from '../auth/session.service';
 import { UsersService } from './users.service';
 
@@ -22,6 +26,7 @@ export class UsersController {
   constructor(
     private readonly users: UsersService,
     private readonly sessions: SessionService,
+    private readonly mfa: MfaService,
   ) {}
 
   @Get()
@@ -32,6 +37,19 @@ export class UsersController {
   @Patch()
   update(@CurrentUser() user: AuthUser, @Body(new ZodPipe(updateProfileSchema)) body: ReturnType<typeof updateProfileSchema.parse>): Promise<MeResponse> {
     return this.users.updateProfile(user.id, body);
+  }
+
+  @Roles('TRAVELLER')
+  @Patch('details')
+  details(@CurrentUser() user: AuthUser, @Body(new ZodPipe(profileDetailsSchema)) body: ReturnType<typeof profileDetailsSchema.parse>): Promise<MeResponse> {
+    return this.users.updateDetails(user.id, body);
+  }
+
+  /** Language, text size, less data and listen buttons follow the account, not the device. */
+  @Roles('TRAVELLER')
+  @Put('preferences')
+  preferences(@CurrentUser() user: AuthUser, @Body(new ZodPipe(preferencesSchema)) body: ReturnType<typeof preferencesSchema.parse>): Promise<MeResponse> {
+    return this.users.setPreferences(user.id, body);
   }
 
   /** Uploads or removes the authenticated user's profile avatar image. */
@@ -45,25 +63,6 @@ export class UsersController {
     return this.users.recordConsent(user.id, body);
   }
 
-  /** Changes the authenticated user's password and revokes all other active sessions. */
-  @Post('password')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  async changePassword(
-    @CurrentUser() user: AuthUser,
-    @Body(new ZodPipe(changePasswordSchema)) body: ReturnType<typeof changePasswordSchema.parse>,
-  ): Promise<void> {
-    const record = await this.users.findById(user.id);
-    if (!record || !record.passwordHash) {
-      throw new ApiError('INVALID_CREDENTIALS', 'This account does not have a password set. Use password reset to create one.', HttpStatus.BAD_REQUEST);
-    }
-    const ok = await verifyPassword(body.currentPassword, record.passwordHash);
-    if (!ok) {
-      throw new ApiError('INVALID_CREDENTIALS', 'Current password is incorrect.', HttpStatus.UNAUTHORIZED);
-    }
-    await this.users.updatePassword(user.id, await hashPassword(body.newPassword));
-    await this.sessions.revokeOtherFamilies(user.id, user.sessionId, 'SESSION_REVOKED_PASSWORD_CHANGE');
-  }
-
   /** Lists active refresh token sessions for the current user. */
   @Get('sessions')
   sessionsList(@CurrentUser() user: AuthUser): Promise<ActiveSessionView[]> {
@@ -75,6 +74,48 @@ export class UsersController {
   @HttpCode(HttpStatus.NO_CONTENT)
   revokeOtherSessions(@CurrentUser() user: AuthUser): Promise<void> {
     return this.sessions.revokeOtherFamilies(user.id, user.sessionId, 'SESSION_REVOKED_BY_USER');
+  }
+
+  @Post('sessions/:familyId/revoke')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  revokeSession(@CurrentUser() user: AuthUser, @Param('familyId', ParseUUIDPipe) familyId: string): Promise<void> {
+    return this.sessions.revokeOwn(user.id, familyId);
+  }
+
+  // Two-step sign-in is the traveller's choice. For staff and operators it is always on.
+
+  @Roles('TRAVELLER')
+  @Get('two-step')
+  twoStep(@CurrentUser() user: AuthUser): Promise<TwoStepStatus> {
+    return this.mfa.status(user.id);
+  }
+
+  @Roles('TRAVELLER')
+  @Post('two-step/start')
+  @HttpCode(HttpStatus.OK)
+  startTwoStep(@CurrentUser() user: AuthUser): Promise<MfaEnrolment> {
+    return this.mfa.start(user.id);
+  }
+
+  @Roles('TRAVELLER')
+  @Post('two-step/confirm')
+  @HttpCode(HttpStatus.OK)
+  async confirmTwoStep(@CurrentUser() user: AuthUser, @Body(new ZodPipe(twoStepCodeSchema)) body: ReturnType<typeof twoStepCodeSchema.parse>): Promise<RecoveryCodes> {
+    return { codes: await this.mfa.turnOn(user.id, body.code) };
+  }
+
+  @Roles('TRAVELLER')
+  @Post('two-step/recovery-codes')
+  @HttpCode(HttpStatus.OK)
+  async renewRecoveryCodes(@CurrentUser() user: AuthUser, @Body(new ZodPipe(twoStepCodeSchema)) body: ReturnType<typeof twoStepCodeSchema.parse>): Promise<RecoveryCodes> {
+    return { codes: await this.mfa.newRecoveryCodes(user.id, body.code) };
+  }
+
+  @Roles('TRAVELLER')
+  @Post('two-step/off')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  turnOffTwoStep(@CurrentUser() user: AuthUser, @Body(new ZodPipe(twoStepCodeSchema)) body: ReturnType<typeof twoStepCodeSchema.parse>): Promise<void> {
+    return this.mfa.turnOff(user.id, body.code);
   }
 
   /** NDPA DSAR export of the user's personal data. */

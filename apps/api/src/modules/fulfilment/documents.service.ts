@@ -4,9 +4,12 @@ import {
   partCount,
   MULTIPART_THRESHOLD_BYTES,
   UPLOAD_PART_BYTES,
+  VISA_RETRY_DAYS,
   type ChecklistItem,
   type DocumentMimeType,
   type NextOfKin,
+  type PassportDetails,
+  type PassportView,
   type Stage,
   type TravellerDocumentsView,
   type UploadRequest,
@@ -19,6 +22,7 @@ import { FILE_STORAGE, type FileStorage } from '../../integrations/storage/file-
 import { AuditService } from '../../platform/audit/audit.service';
 import { FieldCipher } from '../../platform/crypto/field-cipher';
 import { ApiError } from '../../platform/http/api-error';
+import { OutboxService } from '../../platform/outbox/outbox.service';
 import { PrismaService, type Tx } from '../../platform/prisma/prisma.service';
 import { BookingsService, type BookingFileContext } from '../booking';
 import { CohortsService } from '../catalogue';
@@ -39,6 +43,9 @@ export const STALE_UPLOAD_HOURS = 24;
 export const RETENTION_DAYS = 90;
 const MAX_PENDING_UPLOADS_PER_HOUR = 20;
 
+/** Approved before the traveller asked to try a refused visa again. */
+const replaceable = (d: Document, retryAt: Date | null) => !!retryAt && !!d.reviewedAt && d.reviewedAt < retryAt;
+
 export const REJECTED_FILE_REASON = 'File could not be accepted. Please upload a different copy.';
 const LOCKED_STAGES: readonly Stage[] = ['SENT_TO_OPERATOR', 'VISA_PROCESSING', 'VISA_APPROVED', 'READY_TO_TRAVEL', 'VISA_REFUSED'];
 
@@ -50,10 +57,13 @@ export const checklistFor = (b: BookingFileContext) => b.cohort.package.document
  */
 export function canSeeBooking(user: AuthUser, b: BookingFileContext): boolean {
   if (user.role === 'AGENT' || user.role === 'ADMIN') return true;
-  if (user.role === 'TRAVELLER') return b.userId === user.id;
+  if (user.role === 'TRAVELLER') return mayHandlePapers(b, user.id);
   if (user.role === 'OPERATOR') return b.status === 'PAID' && !!user.operatorId && b.cohort.package.operatorId === user.operatorId;
   return false;
 }
+
+/** Papers are the traveller's own. Whoever added a family member handles theirs only until that person has an account. */
+export const mayHandlePapers = (b: BookingFileContext, userId: string): boolean => b.userId === userId || (b.managerId === userId && !b.user.email);
 
 /** T-08, A-05, TRD 8: uploads, completion checks, scanning, review and retention. */
 @Injectable()
@@ -68,6 +78,7 @@ export class DocumentsService {
     private readonly states: DocumentStateMachine,
     private readonly stages: StageStateMachine,
     private readonly audit: AuditService,
+    private readonly outbox: OutboxService,
     private readonly cipher: FieldCipher,
     @Inject(FILE_STORAGE) private readonly files: FileStorage,
     @Inject(MALWARE_SCANNER) private readonly scanner: MalwareScanner,
@@ -90,8 +101,9 @@ export class DocumentsService {
       history: history.map((h) => ({ stage: h.stage as Stage, at: h.createdAt.toISOString(), note: h.note })),
       checklist: checklistOf(checklistFor(b), docs),
       nextOfKin: this.nextOfKinOf(docs),
-      groupInviteUrl: paidAndActive ? await this.cohorts.groupInviteUrl(b.cohortId) : null,
+      groupInviteUrl: paidAndActive && b.groupChoice && (b.currentStage === 'VISA_APPROVED' || b.currentStage === 'READY_TO_TRAVEL') ? await this.cohorts.groupInviteUrl(b.cohortId, b.groupChoice as 'MAIN' | 'WOMEN') : null,
       needsDocumentConsent: !consent,
+      retrying: !!b.visaRetryAt && b.currentStage === 'UNDER_REVIEW',
     };
   }
 
@@ -104,7 +116,8 @@ export class DocumentsService {
     if (!item) throw new ApiError('VALIDATION_FAILED', 'That document is not on this booking’s checklist.', HttpStatus.BAD_REQUEST, { fields: { type: ['Not on the checklist'] } });
 
     const docs = await this.prisma.document.findMany({ where: { bookingId } });
-    if (currentDocuments(docs).get(req.type)?.status === 'APPROVED') {
+    const current = currentDocuments(docs).get(req.type);
+    if (current?.status === 'APPROVED' && !replaceable(current, b.visaRetryAt)) {
       throw new ApiError('CONFLICT', `Your ${item.label.toLowerCase()} is already approved.`, HttpStatus.CONFLICT);
     }
     const hourAgo = Date.now() - 3_600_000;
@@ -173,7 +186,7 @@ export class DocumentsService {
       await this.bookings.lockForFulfilment(tx, booking.id); // one completion per booking at a time
       const locked = await this.states.lock(tx, doc.id);
       if (locked.status !== 'UPLOADING') return [];
-      const replaced = await this.supersede(tx, booking.id, doc.type, doc.id);
+      const replaced = await this.supersede(tx, booking.id, doc.type, doc.id, booking.visaRetryAt);
       await this.states.transition(tx, doc.id, 'RECEIVED', { data: { uploadId: null } });
       await this.maybeSubmit(tx, booking.id);
       return replaced;
@@ -196,6 +209,28 @@ export class DocumentsService {
       await this.supersede(tx, bookingId, item.type, doc.id);
       await this.states.transition(tx, doc.id, 'RECEIVED', { data: { scannedAt: new Date() } }); // nothing to scan
       await this.maybeSubmit(tx, bookingId);
+    });
+    return this.travellerView(userId, bookingId);
+  }
+
+  /** What we read from their passport, with the number cut short. */
+  async passportOf(userId: string): Promise<PassportView | null> {
+    const doc = await this.prisma.document.findFirst({ where: { type: 'PASSPORT', status: 'APPROVED', formData: { not: null }, booking: { userId } }, orderBy: { reviewedAt: 'desc' } });
+    if (!doc?.formData) return null;
+    const { number, ...rest } = JSON.parse(this.cipher.decrypt(doc.formData)) as PassportDetails;
+    return { ...rest, numberEnding: number.slice(-3) };
+  }
+
+  /** Try a refused visa again: the file goes back to review, and papers already approved can be sent afresh. */
+  async retryVisa(userId: string, bookingId: string, now = new Date()): Promise<TravellerDocumentsView> {
+    const b = await this.ownBooking(userId, bookingId);
+    await this.prisma.$transaction(async (tx) => {
+      const locked = await this.bookings.lockForFulfilment(tx, bookingId);
+      if (locked.status !== 'PAID' || locked.currentStage !== 'VISA_REFUSED') throw new ApiError('CONFLICT', 'There is no refused visa to try again.', HttpStatus.CONFLICT);
+      if (b.cohort.departureDate.getTime() - now.getTime() < VISA_RETRY_DAYS * 86_400_000) throw new ApiError('CONFLICT', 'There isn’t enough time before this trip to apply again. You can move to a later batch.', HttpStatus.CONFLICT);
+      await this.stages.transition(tx, bookingId, 'UNDER_REVIEW', { kind: 'SYSTEM' }, 'Trying the visa again');
+      await this.bookings.allowVisaRetry(tx, bookingId, now);
+      await this.outbox.write(tx, { eventType: 'visa.retry', aggregateType: 'Booking', aggregateId: bookingId, payload: { bookingId } });
     });
     return this.travellerView(userId, bookingId);
   }
@@ -229,7 +264,7 @@ export class DocumentsService {
 
   // ------------------------------------------------------------ Staff review (A-05)
 
-  async review(reviewer: AuthUser, documentId: string, decision: 'APPROVE' | 'NEEDS_FIXING', reason?: string): Promise<string> {
+  async review(reviewer: AuthUser, documentId: string, decision: 'APPROVE' | 'NEEDS_FIXING', reason?: string, passport?: PassportDetails): Promise<string> {
     return this.prisma.$transaction(async (tx) => {
       const doc = await this.states.lock(tx, documentId);
       if (doc.status === 'UPLOADING' || doc.status === 'DELETED' || doc.supersededAt) throw ApiError.notFound('Document not found.');
@@ -241,6 +276,10 @@ export class DocumentsService {
       }
       const to = decision === 'APPROVE' ? 'APPROVED' : 'NEEDS_FIXING';
       if (doc.status !== to) await this.states.transition(tx, doc.id, to, { reviewerId: reviewer.id, reason: to === 'NEEDS_FIXING' ? reason : null });
+      if (passport && doc.type === 'PASSPORT' && to === 'APPROVED') {
+        await tx.document.update({ where: { id: doc.id }, data: { formData: this.cipher.encrypt(JSON.stringify(passport)) } });
+        await this.audit.record(tx, { action: 'PASSPORT_DETAILS_RECORDED', entityType: 'Document', entityId: doc.id });
+      }
       await this.startReview(tx, booking.id, reviewer);
       return doc.bookingId;
     });
@@ -344,6 +383,27 @@ export class DocumentsService {
     return { deleted, held: due.length - deleted, abandoned: stale.length, cleaned: leftovers.length };
   }
 
+  /**
+   * After a missed payment moves a seat, the papers already sent go with it, so nobody uploads them twice.
+   * They land on the latest booking even if the traveller has moved again since. Safe to repeat.
+   */
+  async followMove(fromBookingId: string, toBookingId: string): Promise<number> {
+    return this.prisma.$transaction(async (tx) => {
+      let to = await this.bookings.fileContext(toBookingId, tx);
+      while (to?.transferredToId) to = await this.bookings.fileContext(to.transferredToId, tx);
+      if (!to || to.id === fromBookingId) return 0;
+      await this.bookings.lockForFulfilment(tx, to.id);
+      const has = new Set(currentDocuments(await tx.document.findMany({ where: { bookingId: to.id } })).keys());
+      const wanted = new Set(checklistFor(to).map((i) => i.type));
+      const docs = [...currentDocuments(await tx.document.findMany({ where: { bookingId: fromBookingId } })).values()].filter((d) => wanted.has(d.type) && !has.has(d.type));
+      if (!docs.length) return 0;
+      await tx.document.updateMany({ where: { id: { in: docs.map((d) => d.id) } }, data: { bookingId: to.id } });
+      await this.audit.record(tx, { action: 'DOCUMENTS_MOVED', entityType: 'Booking', entityId: to.id, actorId: null, actorRole: 'SYSTEM', after: { fromBookingId, types: docs.map((d) => d.type) } });
+      await this.maybeSubmit(tx, to.id);
+      return docs.length;
+    });
+  }
+
   // ------------------------------------------------------------ Helpers
 
   /** Moves SUBMITTED to UNDER_REVIEW when staff first act on the file (TRD 5.3). */
@@ -361,11 +421,11 @@ export class DocumentsService {
   }
 
   /** Marks earlier documents of this type as replaced. Returns their file keys for removal after commit. */
-  private async supersede(tx: Tx, bookingId: string, type: string, keepId: string): Promise<string[]> {
+  private async supersede(tx: Tx, bookingId: string, type: string, keepId: string, retryAt: Date | null = null): Promise<string[]> {
     const previous = await tx.document.findMany({ where: { bookingId, type, id: { not: keepId }, supersededAt: null, status: { notIn: ['UPLOADING', 'DELETED'] } } });
     const keys: string[] = [];
     for (const p of previous) {
-      if (p.status === 'APPROVED') throw new ApiError('CONFLICT', 'This item is already approved.', HttpStatus.CONFLICT);
+      if (p.status === 'APPROVED' && !replaceable(p, retryAt)) throw new ApiError('CONFLICT', 'This item is already approved.', HttpStatus.CONFLICT);
       await this.states.transition(tx, p.id, 'DELETED', { superseded: true });
       if (p.fileKey) keys.push(p.fileKey);
     }
@@ -427,14 +487,14 @@ export class DocumentsService {
 
   private async ownBooking(userId: string, bookingId: string): Promise<BookingFileContext> {
     const b = await this.bookings.fileContext(bookingId);
-    if (!b || b.userId !== userId) throw ApiError.notFound('Booking not found.');
+    if (!b || !mayHandlePapers(b, userId)) throw ApiError.notFound('Booking not found.');
     return b;
   }
 
   private async ownDocument(userId: string, documentId: string): Promise<{ doc: Document; booking: BookingFileContext }> {
     const doc = await this.prisma.document.findUnique({ where: { id: documentId } });
     const booking = doc ? await this.bookings.fileContext(doc.bookingId) : null;
-    if (!doc || !booking || booking.userId !== userId) throw ApiError.notFound('Document not found.');
+    if (!doc || !booking || !mayHandlePapers(booking, userId)) throw ApiError.notFound('Document not found.');
     return { doc, booking };
   }
 

@@ -1,10 +1,12 @@
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma, type Role, type User } from '@prisma/client';
 import type { StaffUserView } from '@hajjly/shared';
+import { EMAIL_PROVIDER, EmailProvider } from '../../../integrations/email/email.provider';
+import { renderHajjlyEmail } from '../../../integrations/email/email-template';
 import { AuditService } from '../../../platform/audit/audit.service';
+import { APP_CONFIG, AppConfig } from '../../../platform/config/config';
 import { ApiError } from '../../../platform/http/api-error';
 import { PrismaService, type Tx } from '../../../platform/prisma/prisma.service';
-import { EmailCodeService } from '../auth/email-code.service';
 import { SessionService } from '../auth/session.service';
 import { UserStatusStateMachine } from './user-status.state-machine';
 
@@ -18,8 +20,7 @@ export interface InviteUser {
 
 /**
  * Staff and operator accounts are created by an admin, never by sign-up. They
- * receive an automatic set-password email on invite and sign in with email +
- * password + TOTP MFA.
+ * receive an invitation email and sign in with an emailed code + TOTP MFA.
  */
 @Injectable()
 export class StaffUsersService {
@@ -30,7 +31,8 @@ export class StaffUsersService {
     private readonly audit: AuditService,
     private readonly status: UserStatusStateMachine,
     private readonly sessions: SessionService,
-    private readonly codes: EmailCodeService,
+    @Inject(EMAIL_PROVIDER) private readonly email: EmailProvider,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   /** Used by the Catalogue context for operator users, inside its own transaction. */
@@ -46,13 +48,36 @@ export class StaffUsersService {
     return user;
   }
 
-  /** Sends the set-password invite email after the DB transaction commits. */
+  /** Sends the invitation after the DB transaction commits. It carries no code: signing in emails one. */
   async sendInviteEmail(user: Pick<User, 'id' | 'email' | 'firstName' | 'role'>): Promise<void> {
     if (!user.email) return;
+    const greeting = user.firstName ? `Hello ${user.firstName},` : 'Hello,';
+    const role = user.role.toLowerCase();
+    const url = `${this.config.WEB_ORIGIN}/auth`;
     try {
-      await this.codes.sendInviteSetPassword(user.email, user.firstName, user.role);
+      await this.email.send({
+        to: user.email,
+        subject: `You're invited to Hajjly (${role})`,
+        text: `${greeting}\n\nAn administrator has invited you to Hajjly as: ${role}.\n\nTo sign in:\n1. Go to ${url} and enter this email address (${user.email}).\n2. Type in the six-digit code we email you.\n3. Set up your authenticator app when asked.\n\nThere is no password to create.`,
+        html: renderHajjlyEmail({
+          origin: this.config.WEB_ORIGIN,
+          title: 'You’re invited to Hajjly',
+          paragraphs: [
+            greeting,
+            'An administrator has invited you to join Hajjly. Sign in with this email address and type in the six-digit code we send you. The first time, you’ll also set up an authenticator app. There’s no password to create.',
+          ],
+          details: {
+            rows: [
+              { label: 'Your email', value: user.email },
+              { label: 'Your role', value: role.charAt(0).toUpperCase() + role.slice(1) },
+            ],
+          },
+          cta: { label: 'Sign in to Hajjly', url },
+          reason: 'You’re getting this because a Hajjly administrator added you to the team.',
+        }),
+      });
     } catch (err) {
-      this.logger.warn({ err, userId: user.id }, 'Failed to send invite set-password email; user can use Forgot password');
+      this.logger.warn({ err, userId: user.id }, 'Failed to send invite email; the user can still sign in at /auth');
     }
   }
 
@@ -78,9 +103,10 @@ export class StaffUsersService {
   async resetMfa(actorId: string, userId: string): Promise<void> {
     if (actorId === userId) throw ApiError.forbidden('Ask another admin to reset your MFA.');
     await this.prisma.$transaction(async (tx) => {
-      const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-      if (user.role === 'TRAVELLER') throw ApiError.forbidden('Travellers do not use MFA.');
-      await tx.user.update({ where: { id: userId }, data: { mfaSecret: null } });
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (!user) throw ApiError.notFound('User not found.');
+      if (user.role === 'TRAVELLER' && !user.mfaSecret) throw ApiError.forbidden('This traveller does not use two-step sign-in.');
+      await tx.user.update({ where: { id: userId }, data: { mfaSecret: null, mfaRecovery: [] } });
       await this.audit.record(tx, { action: 'MFA_RESET', entityType: 'User', entityId: userId });
     });
     await this.revokeAllSessions(userId, 'SESSION_REVOKED_BY_ADMIN');

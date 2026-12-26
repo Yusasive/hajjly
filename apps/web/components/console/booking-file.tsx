@@ -1,8 +1,9 @@
 'use client';
 
-import { STAGE_LABELS, type BookingFileView, type ChecklistEntry, type MeResponse, type Stage, type ViewLink } from '@hajjly/shared';
-import { Button, Card, Notice } from '@hajjly/ui';
+import { formatMoney, STAGE_LABELS, type BookingFileView, type ChecklistEntry, type MeResponse, type PassportDetails, type Stage, type ViewLink } from '@hajjly/shared';
+import { Button, Card, Field, Notice } from '@hajjly/ui';
 import { useState } from 'react';
+import { NeedsCard } from '@/components/console/needs-card';
 import { StatusBadge } from '@/components/status-badge';
 import { TextArea } from '@/components/forms/inputs';
 import { api } from '@/lib/api';
@@ -39,6 +40,8 @@ export function BookingFile({ file, mode, me, onChange }: { file: BookingFileVie
         <dl className="grid gap-2 text-sm sm:grid-cols-2">
           <div><dt className="text-ink/60">Traveller</dt><dd className="font-medium">{file.traveller.name}</dd></div>
           <div><dt className="text-ink/60">Contact</dt><dd>{[file.traveller.phone, file.traveller.email].filter(Boolean).join(' · ') || '—'}</dd></div>
+          {file.managedBy && <div><dt className="text-ink/60">Looked after by</dt><dd>{file.managedBy}</dd></div>}
+          {file.visaCostMinor !== '0' && <div><dt className="text-ink/60">Visa cost so far</dt><dd>{formatMoney({ amountMinor: file.visaCostMinor, currency: 'NGN' })}</dd></div>}
           <div><dt className="text-ink/60">Cohort</dt><dd>{file.cohort.title} · {file.cohort.operatorName}</dd></div>
           <div><dt className="text-ink/60">Dates</dt><dd>{formatDate(file.cohort.departureDate)} to {formatDate(file.cohort.returnDate)}</dd></div>
           {mode === 'staff' && (
@@ -72,6 +75,8 @@ export function BookingFile({ file, mode, me, onChange }: { file: BookingFileVie
         </ul>
       </Card>
 
+      {file.status === 'PAID' && <NeedsCard base={base} bookingId={file.bookingId} />}
+
       <StageControls file={file} base={base} mode={mode} run={run} />
       {mode === 'operator' && file.status === 'PAID' && file.operatorDecision?.decision !== 'REJECTED' && <DecisionControls file={file} run={run} />}
 
@@ -94,9 +99,13 @@ export function BookingFile({ file, mode, me, onChange }: { file: BookingFileVie
   );
 }
 
+const NO_PASSPORT: PassportDetails = { fullName: '', number: '', dateOfBirth: '', nationality: 'Nigerian', expiresOn: '' };
+const PASSPORT_FIELDS = [['fullName', 'Full name', 'text'], ['number', 'Passport number', 'text'], ['dateOfBirth', 'Date of birth', 'date'], ['nationality', 'Nationality', 'text'], ['expiresOn', 'Expires', 'date']] as const;
+
 function DocumentRow({ item, file, canReview, onError, onChange }: { item: ChecklistEntry; file: BookingFileView; canReview: boolean; onError: (e?: string) => void; onChange: (f: BookingFileView) => void }) {
   const [fixing, setFixing] = useState(false);
   const [reason, setReason] = useState('');
+  const [passport, setPassport] = useState<PassportDetails>();
   const [busy, setBusy] = useState(false);
   const doc = item.document;
   const isForm = item.kind === 'FORM';
@@ -113,7 +122,8 @@ function DocumentRow({ item, file, canReview, onError, onChange }: { item: Check
     setBusy(true);
     onError(undefined);
     try {
-      onChange(await api<BookingFileView>(`/staff/documents/${doc!.id}/review`, { method: 'POST', body: { decision, reason: decision === 'NEEDS_FIXING' ? reason : undefined } }));
+      onChange(await api<BookingFileView>(`/staff/documents/${doc!.id}/review`, { method: 'POST', body: { decision, reason: decision === 'NEEDS_FIXING' ? reason : undefined, passport: decision === 'APPROVE' ? passport : undefined } }));
+      setPassport(undefined);
       setFixing(false);
       setReason('');
     } catch (err) {
@@ -137,8 +147,15 @@ function DocumentRow({ item, file, canReview, onError, onChange }: { item: Check
       {doc && (
         <div className="flex flex-wrap gap-2">
           {!isForm && doc.scanned && <Button variant="secondary" onClick={open}>Open</Button>}
-          {canReview && doc.scanned && doc.status !== 'APPROVED' && doc.status !== 'NEEDS_FIXING' && <Button onClick={() => review('APPROVE')} loading={busy}>Approve</Button>}
+          {canReview && doc.scanned && doc.status !== 'APPROVED' && doc.status !== 'NEEDS_FIXING' && <Button onClick={() => (item.type === 'PASSPORT' && !passport ? setPassport(NO_PASSPORT) : review('APPROVE'))} loading={busy}>{item.type === 'PASSPORT' && passport ? 'Approve with these details' : 'Approve'}</Button>}
+          {passport && <Button variant="ghost" onClick={() => setPassport(undefined)}>Not now</Button>}
           {canReview && doc.scanned && doc.status !== 'NEEDS_FIXING' && !fixing && <Button variant="secondary" onClick={() => setFixing(true)}>Needs fixing</Button>}
+        </div>
+      )}
+      {passport && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <p className="text-sm text-ink/70 sm:col-span-2">Copy these from the passport. The traveller sees them on their profile, with most of the number hidden.</p>
+          {PASSPORT_FIELDS.map(([name, label, type]) => <Field key={name} label={label} type={type} value={passport[name]} onChange={(e) => setPassport({ ...passport, [name]: e.target.value })} />)}
         </div>
       )}
       {fixing && (
@@ -163,8 +180,12 @@ const STAGE_ACTION: Partial<Record<Stage, string>> = {
   READY_TO_TRAVEL: 'Ready to travel',
 };
 
+const COSTED: readonly Stage[] = ['VISA_PROCESSING', 'VISA_REFUSED'];
+
 function StageControls({ file, base, mode, run }: { file: BookingFileView; base: string; mode: Mode; run: (fn: () => Promise<BookingFileView>) => Promise<void> }) {
   const [note, setNote] = useState('');
+  const [cost, setCost] = useState('');
+  const asksCost = file.nextStages.some((s) => COSTED.includes(s));
   const waitingForDocs = mode === 'staff' && file.stage === 'UNDER_REVIEW' && !file.readyForOperator;
   if (!file.nextStages.length && !waitingForDocs) return null;
   return (
@@ -173,15 +194,16 @@ function StageControls({ file, base, mode, run }: { file: BookingFileView; base:
       {waitingForDocs && <p className="text-sm text-ink/70">Approve every required item to send this file to the operator.</p>}
       {file.nextStages.length > 0 && (
         <>
-          <TextArea label="Note (optional, kept in the history)" className="min-h-20" value={note} onChange={(e) => setNote(e.target.value)} />
+          {asksCost && <Field label="Visa cost so far (₦, optional)" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value.replace(/[^\d.]/g, ''))} hint="The whole cost to date, from the receipt. It’s taken off a refund or a move after a refusal, and the traveller sees it." />}
+          <TextArea label="Note (optional, the traveller can see it)" className="min-h-20" value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="flex flex-wrap gap-2">
             {file.nextStages.map((s) => (
               <Button
                 key={s}
                 variant={s === 'VISA_REFUSED' || s === 'UNDER_REVIEW' ? 'secondary' : 'primary'}
                 onClick={() => {
-                  if (s === 'VISA_REFUSED' && !confirm('Record that the visa was refused? The traveller will be told and Hajjly will review the refund.')) return;
-                  void run(() => api(`${base}/bookings/${file.bookingId}/stage`, { method: 'POST', body: { stage: s, note: note || undefined } })).then(() => setNote(''));
+                  if (s === 'VISA_REFUSED' && !confirm('Record that the visa was refused? The traveller will be told, and can try again, move or take a refund.')) return;
+                  void run(() => api(`${base}/bookings/${file.bookingId}/stage`, { method: 'POST', body: { stage: s, note: note || undefined, ...(COSTED.includes(s) && cost ? { visaCostMinor: String(Math.round(Number(cost) * 100)) } : {}) } })).then(() => { setNote(''); setCost(''); });
                 }}
               >
                 {STAGE_ACTION[s] ?? STAGE_LABELS[s]}

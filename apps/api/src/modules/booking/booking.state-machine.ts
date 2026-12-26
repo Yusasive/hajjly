@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Booking } from '@prisma/client';
 import type { BookingStatus } from '@hajjly/shared';
 import { AuditService } from '../../platform/audit/audit.service';
@@ -16,7 +16,8 @@ export const BOOKING_TRANSITIONS = new Transitions<BookingStatus>('Booking', {
   // TRD 6.3: a payment that lands just after expiry re-claims a seat if one is free; otherwise the booking is cancelled and refunded.
   EXPIRED: ['PAID', 'CANCELLED'],
   CANCELLED: [],
-  TRANSFERRED: [],
+  // Only while the traveller has not picked a new trip (guarded in transition).
+  TRANSFERRED: ['CANCELLED'],
 });
 
 /** Hold ends at holdHours from now, but never after the cohort's payment deadline (TRD 6.1). */
@@ -48,6 +49,7 @@ export class BookingStateMachine {
     const booking = await this.lock(tx, bookingId);
     const from = booking.status as BookingStatus;
     BOOKING_TRANSITIONS.assert(from, to);
+    if (from === 'TRANSFERRED' && booking.transferredToId) throw new ApiError('INVALID_TRANSITION', 'This booking was replaced by another one.', HttpStatus.CONFLICT, { from, to });
     const now = opts.now ?? new Date();
 
     let holdExpiresAt: Date | undefined;
@@ -59,7 +61,7 @@ export class BookingStateMachine {
     } else if (to === 'PAID') {
       if (from === 'EXPIRED') await this.seats.claim(tx, booking.cohortId); // throws COHORT_FULL / COHORT_CLOSED
       await this.seats.markPaid(tx, booking.cohortId);
-    } else if (from === 'PAID' && to === 'CANCELLED') {
+    } else if (from === 'PAID' && (to === 'CANCELLED' || to === 'TRANSFERRED')) {
       await this.seats.release(tx, booking.cohortId, { wasPaid: true });
     }
 

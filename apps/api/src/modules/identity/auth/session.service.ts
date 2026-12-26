@@ -28,6 +28,7 @@ export interface IssuedSession {
 
 const ACCESS_AUDIENCE = 'access';
 
+export type SignInMethod = 'EMAIL_CODE' | 'GOOGLE' | 'TWO_STEP';
 type SessionUser = { id: string; role: Role; operatorId?: string | null };
 
 const sha256 = (v: string) => createHash('sha256').update(v).digest('hex');
@@ -48,8 +49,18 @@ export class SessionService {
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
-  async issue(user: SessionUser): Promise<IssuedSession> {
-    return this.mint(user, randomUUID());
+  async issue(user: SessionUser, method?: SignInMethod): Promise<IssuedSession> {
+    const session = await this.mint(user, randomUUID());
+    if (method) {
+      await this.prisma.$transaction((tx) => this.audit.record(tx, { action: 'SIGNED_IN', entityType: 'Session', entityId: session.familyId, actorId: user.id, actorRole: user.role, after: { method } }));
+    }
+    return session;
+  }
+
+  /** Signs out one of the user's own devices. */
+  async revokeOwn(userId: string, familyId: string): Promise<void> {
+    if (!(await this.prisma.refreshToken.count({ where: { userId, familyId, revokedAt: null } }))) throw ApiError.notFound('That device is already signed out.');
+    await this.revokeFamily(familyId, userId, 'SESSION_REVOKED_BY_USER');
   }
 
   async rotate(refreshToken: string | undefined): Promise<IssuedSession & { userId: string }> {
@@ -97,15 +108,6 @@ export class SessionService {
     });
     // Access tokens are stateless: deny this family's tokens until they would have expired anyway.
     await this.redis.set(`session:revoked:${familyId}`, '1', 'EX', SESSION_POLICY.accessTtlSeconds);
-  }
-
-  async revokeAllForUser(userId: string, action: string): Promise<void> {
-    const families = await this.prisma.refreshToken.findMany({
-      where: { userId, revokedAt: null },
-      distinct: ['familyId'],
-      select: { familyId: true },
-    });
-    for (const f of families) await this.revokeFamily(f.familyId, userId, action);
   }
 
   async revokeOtherFamilies(userId: string, keepFamilyId: string, action: string): Promise<void> {

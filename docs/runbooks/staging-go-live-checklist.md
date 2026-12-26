@@ -52,11 +52,10 @@ Populate the application secret JSON in AWS Secrets Manager (`hajjly/<env>/app`)
 pnpm --filter @hajjly/api admin:create \
   --email founder@hajjly.com \
   --first Yusuf \
-  --last Abdullahi \
-  --password "<strong-initial-password>"
+  --last Abdullahi
 ```
 - Confirm `GET https://api.staging.hajjly.com/api/v1/health` returns `200 OK` (DB + Redis healthy).
-- Sign in at `/auth`, enrol TOTP MFA, invite an agent and a pilot operator, and verify both receive their automatic set-password invite email.
+- Sign in at `/auth` with the emailed code, enrol TOTP MFA, invite an agent and a pilot operator, and verify both receive their invitation email.
 
 ## 6. Pre-Launch Verification Drills
 1. **Paystack split-settlement test (AC2):** Complete a test-card booking; confirm operator subaccount receives package price and Hajjly receives only `transaction_charge`.

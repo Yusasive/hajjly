@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { Prisma, type Cohort, type Operator, type Package } from '@prisma/client';
+import { Prisma, type Batch, type Cohort, type Operator, type Package } from '@prisma/client';
 import {
   describeRefundSchedule,
   toMoney,
@@ -13,13 +13,14 @@ import {
   type RefundRule,
   type SeatCount,
 } from '@hajjly/shared';
-import { cohortListQuerySchema, proposeCohortSchema, updateCohortSchema } from '@hajjly/shared';
+import { cohortListQuerySchema, proposeCohortSchema, tripInfoSchema, updateCohortSchema, type TripInfo } from '@hajjly/shared';
 import { randomBytes } from 'node:crypto';
 import type { z } from 'zod';
 import { AuditService } from '../../../platform/audit/audit.service';
 import { FieldCipher } from '../../../platform/crypto/field-cipher';
 import { ApiError } from '../../../platform/http/api-error';
 import { PrismaService } from '../../../platform/prisma/prisma.service';
+import { BatchesService } from '../batches/batches.service';
 import { cohortWhere, packageWhere, type Scope } from '../scope';
 import { CohortStateMachine } from './cohort.state-machine';
 import { publishBlockers } from './publish-policy';
@@ -27,7 +28,7 @@ import { publishBlockers } from './publish-policy';
 type ProposeInput = z.output<typeof proposeCohortSchema>;
 type UpdateInput = z.output<typeof updateCohortSchema>;
 type ListQuery = z.output<typeof cohortListQuerySchema>;
-type FullCohort = Cohort & { package: Package & { operator: Operator } };
+type FullCohort = Cohort & { package: Package & { operator: Operator }; batch: Batch | null };
 
 const day = (v: string) => new Date(`${v}T00:00:00Z`);
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -35,7 +36,7 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
 const tagIn = (t?: string) => (t && t !== 'OPEN' ? t : null);
 
 /** Fields an admin may still change once a cohort is published. */
-const LIVE_EDITABLE = new Set(['title', 'communityTag', 'groupInviteUrl']);
+const LIVE_EDITABLE = new Set(['title', 'communityTag', 'groupInviteUrl', 'womensInviteUrl']);
 
 function slugify(title: string, departure: string): string {
   const base = title
@@ -60,7 +61,9 @@ const auditFields = (c: Cohort) => ({
   applicationDeadline: c.applicationDeadline,
   paymentDeadline: c.paymentDeadline,
   packageId: c.packageId,
+  batchId: c.batchId,
   groupInviteSet: !!c.groupInviteUrl,
+  womensInviteSet: !!c.womensInviteUrl,
 });
 
 @Injectable()
@@ -70,6 +73,7 @@ export class CohortsService {
     private readonly audit: AuditService,
     private readonly states: CohortStateMachine,
     private readonly cipher: FieldCipher,
+    private readonly batches: BatchesService,
   ) {}
 
   // ------------------------------------------------------------ Operator and staff
@@ -92,7 +96,8 @@ export class CohortsService {
           minimumSize: input.minimumSize,
           holdHours: input.holdHours,
           applicationDeadline: input.applicationDeadline ? new Date(input.applicationDeadline) : null,
-          paymentDeadline: new Date(input.paymentDeadline),
+          batchId: input.batchId ?? null,
+          paymentDeadline: input.batchId ? await this.batches.deadlineFor(tx, input.batchId, input.departureDate) : new Date(input.paymentDeadline!), // one of the two is required by the schema
         },
       });
       await this.audit.record(tx, { action: scope.kind === 'OPERATOR' ? 'COHORT_PROPOSED' : 'COHORT_CREATED', entityType: 'Cohort', entityId: cohort.id, after: auditFields(cohort) });
@@ -104,7 +109,7 @@ export class CohortsService {
   async listAdmin(scope: Scope, status?: CohortStatus): Promise<CohortAdminView[]> {
     const rows = await this.prisma.cohort.findMany({
       where: { ...cohortWhere(scope), ...(status ? { status } : {}) },
-      include: { package: { include: { operator: true } } },
+      include: { batch: true, package: { include: { operator: true } } },
       orderBy: [{ departureDate: 'asc' }, { id: 'asc' }],
     });
     const now = new Date();
@@ -112,7 +117,7 @@ export class CohortsService {
   }
 
   async getAdmin(scope: Scope, id: string): Promise<CohortAdminView> {
-    const c = await this.prisma.cohort.findFirst({ where: { id, ...cohortWhere(scope) }, include: { package: { include: { operator: true } } } });
+    const c = await this.prisma.cohort.findFirst({ where: { id, ...cohortWhere(scope) }, include: { batch: true, package: { include: { operator: true } } } });
     if (!c) throw ApiError.notFound('Cohort not found.');
     return toAdminView(c, new Date());
   }
@@ -137,6 +142,10 @@ export class CohortsService {
         throw new ApiError('VALIDATION_FAILED', 'Minimum size cannot be more than capacity.', HttpStatus.BAD_REQUEST, { fields: { minimumSize: ['Minimum size cannot be more than capacity.'] } });
       }
 
+      // Drafts follow their batch. Published cohorts cannot get here with a new date or batch.
+      const batchId = input.batchId === undefined ? before.batchId : input.batchId;
+      const batchDeadline = before.status === 'DRAFT' && batchId ? await this.batches.deadlineFor(tx, batchId, input.departureDate ?? ymd(before.departureDate)) : undefined;
+
       const after = await tx.cohort.update({
         where: { id },
         data: {
@@ -150,8 +159,10 @@ export class CohortsService {
           minimumSize: input.minimumSize,
           holdHours: input.holdHours,
           applicationDeadline: input.applicationDeadline ? new Date(input.applicationDeadline) : undefined,
-          paymentDeadline: input.paymentDeadline ? new Date(input.paymentDeadline) : undefined,
+          batchId: input.batchId,
+          paymentDeadline: batchDeadline ?? (input.paymentDeadline ? new Date(input.paymentDeadline) : undefined),
           groupInviteUrl: input.groupInviteUrl === undefined ? undefined : input.groupInviteUrl === '' ? null : this.cipher.encrypt(input.groupInviteUrl),
+          womensInviteUrl: input.womensInviteUrl === undefined ? undefined : input.womensInviteUrl === '' ? null : this.cipher.encrypt(input.womensInviteUrl),
         },
       });
       if (after.returnDate < after.departureDate) {
@@ -218,6 +229,7 @@ export class CohortsService {
       const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
       where.push(Prisma.sql`c."departureDate" >= ${start} AND c."departureDate" < ${end}`);
     }
+    if (q.batch) where.push(Prisma.sql`c."batchId" = ${q.batch}::uuid`);
     if (q.community) where.push(q.community === 'OPEN' ? Prisma.sql`c."communityTag" IS NULL` : Prisma.sql`c."communityTag" = ${q.community}`);
     if (q.minPrice) where.push(Prisma.sql`(p."priceMinor" + p."serviceFeeMinor") >= ${BigInt(q.minPrice)}`);
     if (q.maxPrice) where.push(Prisma.sql`(p."priceMinor" + p."serviceFeeMinor") <= ${BigInt(q.maxPrice)}`);
@@ -231,10 +243,11 @@ export class CohortsService {
     const rows = await this.prisma.$queryRaw<PublicRow[]>`
       SELECT c.id, c.slug, c.title, c."communityTag", c.access, c.status, c."departureDate", c."returnDate",
              c.capacity, c."seatsTaken", p.name AS "packageName", p."priceMinor", p."serviceFeeMinor", p.currency,
-             o.name AS "operatorName"
+             o.name AS "operatorName", c."batchId", b.name AS "batchName"
       FROM "Cohort" c
       JOIN "Package" p ON p.id = c."packageId"
       JOIN "Operator" o ON o.id = p."operatorId"
+      LEFT JOIN "Batch" b ON b.id = c."batchId"
       WHERE ${Prisma.join(where, ' AND ')}
       ORDER BY c."departureDate", c.id
       LIMIT ${q.limit + 1}`;
@@ -249,7 +262,7 @@ export class CohortsService {
 
   /** Any cohort travellers have been shown (not drafts). Cancelled ones stay readable for people who held a link. */
   async getPublic(slug: string): Promise<CohortDetail> {
-    const c = await this.prisma.cohort.findUnique({ where: { slug }, include: { package: { include: { operator: true } } } });
+    const c = await this.prisma.cohort.findUnique({ where: { slug }, include: { batch: true, package: { include: { operator: true } } } });
     if (!c || c.status === 'DRAFT') throw ApiError.notFound('Cohort not found.');
     const schedule = c.package.refundSchedule as unknown as RefundRule[];
     return {
@@ -267,11 +280,28 @@ export class CohortsService {
     };
   }
 
-  /** Live seat count, never cached (TRD 12.2: pages are cached, seats are fetched fresh). */
   /** T-10: the decrypted group invite link. Callers decide who may see it (PAID travellers only). */
-  async groupInviteUrl(id: string): Promise<string | null> {
-    const c = await this.prisma.cohort.findUnique({ where: { id }, select: { groupInviteUrl: true } });
-    return c?.groupInviteUrl ? this.cipher.decrypt(c.groupInviteUrl) : null;
+  async groupInviteUrl(id: string, group: 'MAIN' | 'WOMEN' = 'MAIN'): Promise<string | null> {
+    const c = await this.prisma.cohort.findUnique({ where: { id }, select: { groupInviteUrl: true, womensInviteUrl: true } });
+    const url = group === 'WOMEN' ? c?.womensInviteUrl : c?.groupInviteUrl;
+    return url ? this.cipher.decrypt(url) : null;
+  }
+
+  /** Days, flights, hotels, guides and numbers. Paid travellers only: callers check. */
+  async tripInfo(id: string): Promise<TripInfo | null> {
+    const c = await this.prisma.cohort.findUnique({ where: { id }, select: { tripInfo: true } });
+    const parsed = tripInfoSchema.safeParse(c?.tripInfo ?? undefined);
+    return parsed.success ? parsed.data : null;
+  }
+
+  async setTripInfo(id: string, info: TripInfo): Promise<TripInfo> {
+    await this.prisma.$transaction(async (tx) => {
+      const before = await tx.cohort.findUnique({ where: { id }, select: { tripInfo: true } });
+      if (!before) throw ApiError.notFound('Cohort not found.');
+      await tx.cohort.update({ where: { id }, data: { tripInfo: info as unknown as Prisma.InputJsonValue } });
+      await this.audit.record(tx, { action: 'COHORT_TRIP_INFO_UPDATED', entityType: 'Cohort', entityId: id, before: before.tripInfo as object, after: info });
+    });
+    return info;
   }
 
   /** Completed cohorts and their return dates (document retention, TRD 8.3). */
@@ -279,6 +309,7 @@ export class CohortsService {
     return this.prisma.cohort.findMany({ where: { status: 'COMPLETED' }, select: { id: true, returnDate: true } });
   }
 
+  /** Live seat count, never cached (TRD 12.2: pages are cached, seats are fetched fresh). */
   async seats(id: string): Promise<SeatCount> {
     const c = await this.prisma.cohort.findUnique({ where: { id }, select: { id: true, status: true, capacity: true, seatsTaken: true } });
     if (!c || c.status === 'DRAFT') throw ApiError.notFound('Cohort not found.');
@@ -302,6 +333,8 @@ interface PublicRow {
   serviceFeeMinor: bigint;
   currency: string;
   operatorName: string;
+  batchId: string | null;
+  batchName: string | null;
 }
 
 const fromFull = (c: FullCohort): PublicRow => ({
@@ -320,6 +353,8 @@ const fromFull = (c: FullCohort): PublicRow => ({
   serviceFeeMinor: c.package.serviceFeeMinor,
   currency: c.package.currency,
   operatorName: c.package.operator.name,
+  batchId: c.batchId,
+  batchName: c.batch?.name ?? null,
 });
 
 function toSummary(r: PublicRow): CohortSummary {
@@ -336,6 +371,7 @@ function toSummary(r: PublicRow): CohortSummary {
     seatsLeft: Math.max(0, r.capacity - r.seatsTaken),
     operatorName: r.operatorName,
     packageName: r.packageName,
+    batch: r.batchId ? { id: r.batchId, name: r.batchName! } : null,
     price: {
       packagePrice: toMoney(r.priceMinor, r.currency),
       serviceFee: toMoney(r.serviceFeeMinor, r.currency),
@@ -356,6 +392,8 @@ function toAdminView(c: FullCohort, now: Date): CohortAdminView {
     applicationDeadline: c.applicationDeadline?.toISOString() ?? null,
     paymentDeadline: c.paymentDeadline.toISOString(),
     hasGroupInvite: !!c.groupInviteUrl,
+    hasWomensInvite: !!c.womensInviteUrl,
+    hasTripInfo: !!c.tripInfo,
     publishBlockers:
       c.status === 'DRAFT'
         ? publishBlockers({

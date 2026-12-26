@@ -1,26 +1,36 @@
 import type { CohortSummary } from '@hajjly/shared';
 import Link from 'next/link';
-import { communityLabel, formatDate, money, nights } from '@/lib/format';
+import { SeatMeter, seatsText } from '@/components/brand/seat-meter';
+import { cohortPhoto } from '@/lib/cohort-photo';
+import { cohortName, dateRange, money } from '@/lib/format';
 
-export function CohortCard({ cohort }: { cohort: CohortSummary }) {
-  const full = cohort.seatsLeft === 0;
+export function CohortCard({ cohort, headingLevel: Heading = 'h2', payBy }: { cohort: CohortSummary; headingLevel?: 'h2' | 'h3'; payBy?: string }) {
+  const photo = cohortPhoto(cohort.communityTag);
+  const name = cohortName(cohort.communityTag);
+  const dates = dateRange(cohort.departureDate, cohort.returnDate);
   return (
-    <Link href={`/cohorts/${cohort.slug}`} className="group flex flex-col rounded-2xl border border-ink/10 bg-white p-6 shadow-sm transition hover:border-pine/40 hover:shadow-md">
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <span className="rounded-full bg-sand-100 px-3 py-1 font-medium text-ink/80">{communityLabel(cohort.communityTag)}</span>
-        <span className={full ? 'font-medium text-clay' : 'font-medium text-pine'}>{full ? 'Full' : `${cohort.seatsLeft} of ${cohort.capacity} seats left`}</span>
-      </div>
-      <h3 className="mt-4 text-xl font-semibold group-hover:text-pine">{cohort.title}</h3>
-      <p className="mt-1 text-sm text-ink/75">
-        {formatDate(cohort.departureDate)} · {nights(cohort.departureDate, cohort.returnDate)} nights · {cohort.operatorName}
-      </p>
-      <div className="mt-6 flex items-end justify-between">
-        <div>
-          <p className="text-xs uppercase tracking-wider text-ink/75">Total price</p>
-          <p className="text-2xl font-semibold">{money(cohort.price.total)}</p>
+    <article className="hb-card">
+      <img className="hb-photo" src={photo.src} alt="" loading="lazy" style={{ objectPosition: photo.position }} />
+      <div className="hb-card-body">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <Heading className="hb-card-title">{name}</Heading>
+          <span className="font-medium">{dates}</span>
         </div>
-        {cohort.access === 'APPLICATION' && <span className="text-xs text-ink/75">Short application</span>}
+        <div className="hb-stack gap-2.5">
+          <SeatMeter capacity={cohort.capacity} seatsLeft={cohort.seatsLeft} />
+          <span>{seatsText(cohort.capacity, cohort.seatsLeft)}</span>
+        </div>
+        <p className="hb-soft">
+          {cohort.title}, with {cohort.operatorName}.
+        </p>
+        <p className="font-medium">{cohort.seatsLeft === 0 ? (payBy ? 'Full for now. Try the next batch.' : 'Full for now') : payBy ? `Pay at once or in instalments, by ${payBy}` : cohort.access === 'OPEN' ? 'Reserve straight away' : 'Short application'}</p>
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-3">
+          <span className="text-[22px] font-semibold">{money(cohort.price.total)}</span>
+          <Link className="hb-btn" href={`/cohorts/${cohort.slug}`} aria-label={`View cohort: ${name}, ${dates}`}>
+            View cohort
+          </Link>
+        </div>
       </div>
-    </Link>
+    </article>
   );
 }

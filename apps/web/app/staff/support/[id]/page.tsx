@@ -37,7 +37,7 @@ export default function StaffSupportThread() {
           </div>
         }
       />
-      <SupportConversation staffView thread={t} onReply={async (body) => set(await api(`/staff/support/threads/${id}/messages`, { method: 'POST', body: { body } }))} />
+      <SupportConversation thread={t} onReply={async (body) => set(await api(`/staff/support/threads/${id}/messages`, { method: 'POST', body: { body } }))} />
     </>
   );
 }

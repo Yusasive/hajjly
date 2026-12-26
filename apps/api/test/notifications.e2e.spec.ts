@@ -4,7 +4,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import request from 'supertest';
 import type { WhatsAppMessage } from '../src/integrations/messaging/whatsapp.provider';
-import { BookingsService } from '../src/modules/booking';
+import { BookingsService, MovesService, PlansService } from '../src/modules/booking';
 import { NotificationJobs, NotificationsService } from '../src/modules/engagement';
 import { SessionService } from '../src/modules/identity/auth/session.service';
 import { RefundsService } from '../src/modules/money';
@@ -100,12 +100,12 @@ describe('Notifications (M6)', () => {
   }
 
   /** P-05 as the real admin endpoint does it: emits payment.succeeded and booking.paid. */
-  async function payOffline(admin: Client, bookingId: string) {
+  async function payOffline(admin: Client, bookingId: string, amountMinor = '425000000') {
     const res = await admin.agent
       .post(`/api/v1/staff/bookings/${bookingId}/offline-payments`)
       .set('x-forwarded-for', admin.ip)
       .set('x-csrf-token', admin.csrf)
-      .field('amountMinor', '425000000')
+      .field('amountMinor', amountMinor)
       .field('paidAt', new Date().toISOString().slice(0, 10))
       .field('bankReference', `TRF-${randomUUID().slice(0, 8)}`)
       .attach('proof', Buffer.from('%PDF-1.4 proof'), { filename: 'slip.pdf', contentType: 'application/pdf' });
@@ -158,6 +158,8 @@ describe('Notifications (M6)', () => {
     await admin.post(`/staff/documents/${nok.id}/review`, { decision: 'NEEDS_FIXING', reason: 'Add a phone number we can reach' });
     expect((await admin.post(`/staff/cohorts/${cohort.id}/confirm`, {})).body.status).toBe('CONFIRMED');
 
+    await jobs.dispatch({ eventId: `visa-${held.id}`, eventType: 'booking.stage_changed', aggregateType: 'Booking', aggregateId: held.id, payload: { bookingId: held.id, to: 'VISA_APPROVED' }, occurredAt: new Date().toISOString() } as PublishedEvent);
+
     // Seat released.
     const other = await traveller();
     const second = (await other.post(`/cohorts/${(await makeCohort()).id}/reservations`)).body;
@@ -179,9 +181,14 @@ describe('Notifications (M6)', () => {
     const doomedBooking = (await c.post(`/cohorts/${doomed.id}/reservations`)).body;
     await deliverAll();
     await payOffline(admin, doomedBooking.id);
+    const unpaid = await traveller();
+    await unpaid.post(`/cohorts/${doomed.id}/reservations`);
+    await deliverAll();
     await admin.post(`/staff/cohorts/${doomed.id}/cancel`, { reason: 'Hotel block lost' });
     const adminUserId = (await prisma.auditLog.findFirstOrThrow({ where: { action: 'COHORT_CANCELLED', entityId: doomed.id } })).actorId!;
     await app.get(RefundsService).handleCohortCancelled(doomed.id, adminUserId);
+    await deliverAll();
+    await app.get(RefundsService).refundUnanswered(days(8));
     const refund = await prisma.refund.findFirstOrThrow({ where: { bookingId: doomedBooking.id } });
     await admin2.post(`/staff/refunds/${refund.id}/approve`, {}, { 'idempotency-key': randomUUID() });
     await admin2.post(`/staff/refunds/${refund.id}/complete-manually`, { bankReference: 'GTB-REF-1' });
@@ -196,9 +203,60 @@ describe('Notifications (M6)', () => {
     const thread = (await t.post('/support/threads', { subject: 'Room sharing', body: 'Can I share a room with my sister?' })).body;
     await admin.post(`/staff/support/threads/${thread.id}/messages`, { body: 'Yes, we will ask the operator.' });
 
+    // Instalments: a later payment, the reminder, more time (yes and no), a missed payment that moves the seat, and one with nowhere to go.
+    const onPlan = async (communityTag: string) => {
+      const co = await makeCohort();
+      await prisma.cohort.update({ where: { id: co.id }, data: { communityTag } });
+      const who = await traveller();
+      const b = (await who.post(`/cohorts/${co.id}/reservations`)).body;
+      const plan = (await who.post(`/bookings/${b.id}/accept-terms`, { termsVersion: b.termsVersion, plan: { payments: 3 } })).body.plan;
+      await payOffline(admin, b.id, plan.instalments[0].amount.amountMinor);
+      return { who, id: b.id as string, plan };
+    };
+    const askForTime = async (x: Awaited<ReturnType<typeof onPlan>>, decision: string) => {
+      const payBy = new Date(Date.parse(x.plan.instalments[1].dueDate) + 5 * 86_400_000).toISOString().slice(0, 10);
+      expect((await x.who.post(`/bookings/${x.id}/time-requests`, { reason: 'My salary is late', payBy })).status).toBeLessThan(300);
+      await deliverAll();
+      const r = await prisma.timeRequest.findFirstOrThrow({ where: { bookingId: x.id } });
+      expect((await admin.post(`/staff/time-requests/${r.id}/decision`, { decision })).status).toBeLessThan(300);
+      await deliverAll();
+    };
+    const miss = (bookingId: string) => prisma.instalment.updateMany({ where: { bookingId, paidAt: null }, data: { dueAt: new Date(Date.now() - 1000) } });
+    const [mover, chooser] = [await onPlan('NOTIFY-A'), await onPlan('NOTIFY-B')];
+    const elsewhere = await prisma.operator.create({ data: { name: 'Other Ops', licenceNumber: 'LIC-O', contactEmail: 'o@x.example', contactPhone: '+2348030000001', status: 'ACTIVE', paystackSubaccount: 'ACCT_o' } });
+    const later = await makeCohort();
+    const otherPkg = await prisma.package.create({ data: { ...(await prisma.package.findUniqueOrThrow({ where: { id: later.packageId }, select: { name: true, inclusions: true, priceMinor: true, serviceFeeMinor: true, termsMarkdown: true, refundSchedule: true, documentChecklist: true } })), operatorId: elsewhere.id } as never });
+    await prisma.cohort.update({ where: { id: later.id }, data: { communityTag: 'NOTIFY-A', packageId: otherPkg.id, departureDate: days(150), returnDate: days(160), paymentDeadline: days(90) } });
+    await askForTime(mover, 'APPROVE');
+    await askForTime(chooser, 'DECLINE');
+    await payOffline(admin, mover.id, mover.plan.instalments[1].amount.amountMinor);
+    await deliverAll();
+    const last = await prisma.instalment.findFirstOrThrow({ where: { bookingId: mover.id, paidAt: null } });
+    await app.get(PlansService).remind(new Date(last.dueAt.getTime() - 3 * 86_400_000 - 3_600_000));
+    await deliverAll();
+    await miss(mover.id);
+    await miss(chooser.id);
+    await app.get(MovesService).moveOverdue();
+
+    // Support, a refused visa tried again, a payment by link, and a relative's seat that moves alone.
+    await t.put(`/bookings/${held.id}/needs`, { support: ['WHEELCHAIR'], agreed: true });
+    expect((await admin.post(`/staff/bookings/${held.id}/needs-reply`, { text: 'A wheelchair will meet you.', arranged: true })).status).toBe(200);
+    await prisma.$executeRaw`UPDATE "Booking" SET "currentStage" = 'VISA_REFUSED' WHERE id = ${held.id}::uuid`;
+    expect((await t.post(`/bookings/${held.id}/visa-retry`)).status).toBe(200);
+    const helped = await onPlan('NOTIFY-C');
+    await payOffline(admin, helped.id, helped.plan.instalments[1].amount.amountMinor);
+    await prisma.payment.updateMany({ where: { bookingId: helped.id, amountMinor: BigInt(helped.plan.instalments[1].amount.amountMinor) }, data: { payerName: 'Uncle Sani' } });
+    const carer = await onPlan('NOTIFY-D');
+    const relative = await onPlan('NOTIFY-D');
+    await prisma.booking.update({ where: { id: relative.id }, data: { managerId: carer.who.user.id, cohortId: (await prisma.booking.findUniqueOrThrow({ where: { id: carer.id } })).cohortId } });
+    const nextD = await makeCohort();
+    await prisma.cohort.update({ where: { id: nextD.id }, data: { communityTag: 'NOTIFY-D', departureDate: days(150), returnDate: days(160), paymentDeadline: days(90) } });
+    await deliverAll();
+    await miss(relative.id);
+    await app.get(MovesService).moveOverdue();
     await deliverAll();
 
-    const ours = [t, other, c, ...applicants].map((x) => x.user.id).concat([operatorUserId, adminUserId]);
+    const ours = [t, other, c, unpaid, helped.who, carer.who, mover.who, chooser.who, ...applicants].map((x) => x.user.id).concat([operatorUserId, adminUserId]);
     const sent = await prisma.notification.findMany({ where: { userId: { in: ours } } });
     const recipients: Record<string, string> = {
       SEAT_HELD: t.user.id,
@@ -208,6 +266,7 @@ describe('Notifications (M6)', () => {
       DOCUMENT_APPROVED: t.user.id,
       DOCUMENT_NEEDS_FIXING: t.user.id,
       STAGE_CHANGED: t.user.id,
+      VISA_APPROVED: t.user.id,
       COHORT_CONFIRMED: t.user.id,
       SUPPORT_REPLY: t.user.id,
       SEAT_RELEASED: other.user.id,
@@ -215,12 +274,27 @@ describe('Notifications (M6)', () => {
       APPLICATION_APPROVED: applicants[0]!.user.id,
       APPLICATION_WAITLISTED: applicants[1]!.user.id,
       APPLICATION_DECLINED: applicants[2]!.user.id,
-      COHORT_CANCELLED: c.user.id,
+      COHORT_CANCELLED: unpaid.user.id,
+      COHORT_CHOICE: c.user.id,
+      LINK_PAID: helped.who.user.id,
+      FAMILY_SEAT_MOVED: carer.who.user.id,
+      NEEDS_REPLY: t.user.id,
+      OPERATOR_NEEDS: operatorUserId,
+      OPERATOR_VISA_RETRY: operatorUserId,
       REFUND_COMPLETED: c.user.id,
       OPERATOR_NEW_BOOKING: operatorUserId,
       OPERATOR_DOCUMENT_UPLOADED: operatorUserId,
       ADMIN_REFUND_TO_APPROVE: adminUserId,
       ADMIN_REFUND_FAILED: adminUserId,
+      INSTALMENT_RECEIVED: mover.who.user.id,
+      INSTALMENT_DUE: mover.who.user.id,
+      MORE_TIME_APPROVED: mover.who.user.id,
+      SEAT_MOVED: mover.who.user.id,
+      MORE_TIME_DECLINED: chooser.who.user.id,
+      CHOOSE_NEXT_TRIP: chooser.who.user.id,
+      OPERATOR_BOOKING_MOVED: operatorUserId,
+      ADMIN_MOVE_TO_SETTLE: adminUserId,
+      ADMIN_TIME_REQUEST: adminUserId,
     };
     for (const def of TEMPLATES as readonly TemplateDefinition[]) {
       const who = recipients[def.key];
@@ -235,7 +309,15 @@ describe('Notifications (M6)', () => {
 
     // What actually reached the providers, rendered.
     expect(messages.sms.find((m) => m.to === t.user.phone && /Pay .* to keep it/.test(m.body))?.body).toMatch(/^Hajjly: seat on Notify cohort \d+ held until .+ Pay ₦4,250,000 to keep it: http:\/\/localhost:3000\/bookings\//);
-    expect(messages.email.find((m) => m.to === t.user.email && m.subject.startsWith('Please fix your'))?.text).toContain('Add a phone number we can reach');
+    const mail = (start: string) => messages.email.find((m) => m.to === t.user.email && m.subject.startsWith(start))!;
+    expect(mail('Please fix your').text).toContain('Add a phone number we can reach');
+    expect(mail('Please fix your').text).not.toContain('clear photo'); // next of kin is a form, not a photo
+    // The email design carries this booking's own figures and links to it.
+    const heldHtml = mail('Your seat on').html!;
+    for (const part of ['Notify Ops', '₦4,200,000', '₦50,000', '₦4,250,000', `href="http://localhost:3000/bookings/${held.id}"`]) expect(heldHtml).toContain(part);
+    // No invite is set for this cohort, so the email does not promise a group.
+    expect(mail('Alhamdulillah').html).toContain('See my trip');
+    expect(whatsapp.filter((m) => m.template === 'visa_approved')).toHaveLength(0); // uses the wording Meta approved for stage changes
     expect(whatsapp.find((m) => m.template === 'payment_received')).toMatchObject({ params: ['Aisha', '₦4,250,000', expect.stringMatching(/^Notify cohort/), held.reference] });
     expect(messages.email.find((m) => m.subject === `Refund failed: ${held.reference}`)).toBeDefined();
     // One notice per event: the reservation of an approved applicant does not also send SEAT_HELD.

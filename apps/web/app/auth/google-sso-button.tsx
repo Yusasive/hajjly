@@ -1,6 +1,6 @@
 'use client';
 
-import type { SessionResult } from '@hajjly/shared';
+import type { SignInResult } from '@hajjly/shared';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiClientError } from '@/lib/api';
 
@@ -29,7 +29,7 @@ export function GoogleSsoButton({
   onSuccess,
   onError,
 }: {
-  onSuccess: (session: SessionResult) => void;
+  onSuccess: (result: SignInResult) => void;
   onError: (message: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -50,7 +50,7 @@ export function GoogleSsoButton({
           }
           setLoading(true);
           try {
-            const session = await api<SessionResult>('/auth/google', { method: 'POST', body: { idToken: credential } });
+            const session = await api<SignInResult>('/auth/google', { method: 'POST', body: { idToken: credential } });
             onSuccess(session);
           } catch (err) {
             onError(err instanceof ApiClientError ? err.message : 'Google sign-in failed.');
@@ -100,12 +100,12 @@ export function GoogleSsoButton({
 
   return (
     <div className="flex flex-col items-center gap-3">
+      <div ref={containerRef} aria-busy={loading} className="flex min-h-11 w-full items-center justify-center" />
       <div className="flex w-full items-center gap-3 text-xs text-ink/50">
         <span className="h-px flex-1 bg-ink/10" />
         <span>or</span>
         <span className="h-px flex-1 bg-ink/10" />
       </div>
-      <div ref={containerRef} aria-busy={loading} className="flex min-h-11 w-full items-center justify-center" />
     </div>
   );
 }

@@ -31,7 +31,7 @@ export class StageStateMachine {
       if (to !== 'SUBMITTED' || actor.kind !== 'SYSTEM') throw this.invalid(from, to);
     } else {
       if (!STAGE_TRANSITIONS[from].includes(to)) throw this.invalid(from, to);
-      if (actor.kind === 'USER' && !canSetStage(actor.role, to)) {
+      if (actor.kind === 'USER' && (from === 'VISA_REFUSED' || !canSetStage(actor.role, to))) {
         throw new ApiError('FORBIDDEN', `Your role cannot set ${to}.`, HttpStatus.FORBIDDEN, { stage: to });
       }
     }

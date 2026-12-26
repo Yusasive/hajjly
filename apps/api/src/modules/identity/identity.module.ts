@@ -23,6 +23,6 @@ import { UsersService } from './users/users.service';
   ],
   controllers: [AuthController, UsersController, StaffUsersController],
   providers: [EmailCodeService, SessionService, MfaService, UsersService, StaffUsersService, UserStatusStateMachine, AuthGuard, RolesGuard, CsrfGuard],
-  exports: [AuthGuard, RolesGuard, CsrfGuard, SessionService, UsersService, StaffUsersService],
+  exports: [AuthGuard, RolesGuard, CsrfGuard, MfaService, SessionService, UsersService, StaffUsersService],
 })
 export class IdentityModule {}

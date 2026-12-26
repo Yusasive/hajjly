@@ -32,7 +32,7 @@ export const STAGE_TRANSITIONS: Record<Stage, readonly Stage[]> = {
   VISA_PROCESSING: ['VISA_APPROVED', 'VISA_REFUSED'],
   VISA_APPROVED: ['READY_TO_TRAVEL'],
   READY_TO_TRAVEL: [],
-  VISA_REFUSED: [],
+  VISA_REFUSED: ['UNDER_REVIEW'], // trying again
 };
 
 /** TRD 9.2: agents set stages up to SENT_TO_OPERATOR; operators set VISA_PROCESSING onwards; admins any. */
@@ -49,7 +49,7 @@ export function canSetStage(role: 'TRAVELLER' | 'OPERATOR' | 'AGENT' | 'ADMIN', 
 
 /** The moves this role may make from the current stage. */
 export function nextStagesFor(role: 'TRAVELLER' | 'OPERATOR' | 'AGENT' | 'ADMIN', current: Stage | null): Stage[] {
-  if (!current) return [];
+  if (!current || current === 'VISA_REFUSED') return []; // after a refusal, the traveller chooses
   return STAGE_TRANSITIONS[current].filter((s) => canSetStage(role, s));
 }
 
@@ -82,16 +82,16 @@ export function travellerStageAction(stage: Stage | null): string {
     case 'VISA_APPROVED':
       return 'Your visa is approved. Your operator will confirm travel details.';
     case 'READY_TO_TRAVEL':
-      return 'You are ready to travel. Check your group channel for meeting details.';
+      return 'You are ready to travel. Open your travel pack for flights, hotels and who to call.';
     case 'VISA_REFUSED':
-      return 'Your visa was refused. Hajjly will contact you about your refund.';
+      return 'Your visa was refused. Choose what you’d like to do next.';
   }
 }
 
 /** What staff should do next for one paid traveller (A-04). */
 export function staffNextAction(s: { stage: Stage | null; missing: number; needsFixing: number; awaitingReview: number; operatorDecision: string | null }): string {
   if (s.operatorDecision === 'REJECTED') return 'Operator rejected: review refund';
-  if (s.stage === 'VISA_REFUSED') return 'Visa refused: review refund';
+  if (s.stage === 'VISA_REFUSED') return 'Visa refused: waiting for the traveller’s choice';
   if (s.stage === 'READY_TO_TRAVEL') return 'Nothing: ready to travel';
   if (s.stage === 'VISA_APPROVED') return 'Operator to mark ready to travel';
   if (s.stage === 'VISA_PROCESSING') return 'Operator to record visa decision';

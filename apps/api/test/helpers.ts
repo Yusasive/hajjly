@@ -12,7 +12,6 @@ import { ApiError } from '../src/platform/http/api-error';
 import { REDIS } from '../src/platform/redis/redis.module';
 import { FieldCipher } from '../src/platform/crypto/field-cipher';
 import { PrismaService } from '../src/platform/prisma/prisma.service';
-import { hashPassword } from '../src/modules/identity';
 import { base32Decode, generateTotpSecret, hotp, totpStep } from '../src/modules/identity/auth/totp';
 
 /** Captures outgoing messages instead of sending them. */
@@ -175,10 +174,18 @@ export class Client {
     return this.track(await this.agent.patch(`/api/v1${path}`).set('x-forwarded-for', this.ip).set('x-csrf-token', this.csrf).send(body ?? {}));
   }
 
-  /** Registers and verifies a traveller with email + password. Returns the verify-email session response. */
-  async signIn(messages: FakeOutbox, email = uniqueEmail('traveller'), password = 'TravellerPass1!'): Promise<Response> {
-    await this.post('/auth/register', { email, password });
-    return this.post('/auth/verify-email', { email, code: messages.lastCodeFor(email) });
+  async delete(path: string): Promise<Response> {
+    return this.track(await this.agent.delete(`/api/v1${path}`).set('x-forwarded-for', this.ip).set('x-csrf-token', this.csrf));
+  }
+
+  /**
+   * Signs in with an emailed code, creating a traveller account for a new address.
+   * The same address must wait out (or clear) the 60-second resend cooldown.
+   */
+  async signIn(messages: FakeOutbox, email = uniqueEmail('traveller')): Promise<Response> {
+    const sent = await this.post('/auth/code/request', { email });
+    if (sent.status !== 202) throw new Error(`No code sent: ${JSON.stringify(sent.body)}`);
+    return this.post('/auth/code/verify', { email, code: messages.lastCodeFor(email) });
   }
 }
 
@@ -200,21 +207,19 @@ export const uniqueEmail = (prefix: string) => `${prefix}.${Date.now()}.${++emai
  */
 export async function signInStaff(
   app: INestApplication,
-  _messages: FakeOutbox,
-  opts: { role: 'ADMIN' | 'AGENT' | 'OPERATOR'; operatorId?: string; email?: string; password?: string },
-): Promise<{ client: Client; userId: string; secret: string; password: string }> {
+  messages: FakeOutbox,
+  opts: { role: 'ADMIN' | 'AGENT' | 'OPERATOR'; operatorId?: string; email?: string },
+): Promise<{ client: Client; userId: string; secret: string }> {
   const prisma = app.get(PrismaService);
   const secret = generateTotpSecret();
   const email = opts.email ?? uniqueEmail(opts.role.toLowerCase());
-  const password = opts.password ?? 'StaffPass123!';
-  const passwordHash = await hashPassword(password);
   const user = await prisma.user.create({
-    data: { email, passwordHash, role: opts.role, operatorId: opts.operatorId ?? null, firstName: 'Test', lastName: opts.role, emailVerified: true, onboardedAt: new Date(), mfaSecret: app.get(FieldCipher).encrypt(secret) },
+    data: { email, role: opts.role, operatorId: opts.operatorId ?? null, firstName: 'Test', lastName: opts.role, emailVerified: true, onboardedAt: new Date(), mfaSecret: app.get(FieldCipher).encrypt(secret) },
   });
   const client = await new Client(app).init();
-  const challenge = await client.post('/auth/login', { email, password });
+  const challenge = await client.signIn(messages, email);
   if (challenge.body.kind !== 'MFA_REQUIRED') throw new Error(`Expected MFA challenge, got ${JSON.stringify(challenge.body)}`);
   const session = await client.post('/auth/mfa/verify', { mfaToken: challenge.body.mfaToken, code: totpNow(secret) });
   if (session.status !== 200) throw new Error(`MFA failed: ${JSON.stringify(session.body)}`);
-  return { client, userId: user.id, secret, password };
+  return { client, userId: user.id, secret };
 }

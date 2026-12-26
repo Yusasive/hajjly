@@ -3,7 +3,7 @@ import { CONSENT_VERSIONS, DEFAULT_REFUND_SCHEDULE, type ChecklistItem } from '@
 import { createHash } from 'node:crypto';
 import Redis from 'ioredis';
 import request from 'supertest';
-import { DocumentJobs, DocumentsService, REJECTED_FILE_REASON, SCAN_ATTEMPTS } from '../src/modules/fulfilment';
+import { DocumentJobs, DocumentsService, NeedsService, REJECTED_FILE_REASON, SCAN_ATTEMPTS } from '../src/modules/fulfilment';
 import { loadConfig } from '../src/platform/config/config';
 import { DomainEventHandlers } from '../src/platform/outbox/domain-event-handlers';
 import { SessionService } from '../src/modules/identity/auth/session.service';
@@ -257,7 +257,7 @@ describe('Documents and tracking (M5)', () => {
 
   it('worker: a received document queues one scan job (3 attempts), however often the event arrives', async () => {
     const events = new DomainEventHandlers();
-    const jobs = new DocumentJobs(loadConfig(), documents, events);
+    const jobs = new DocumentJobs(loadConfig(), documents, app.get(NeedsService), events);
     jobs.onModuleInit();
     try {
       const event = { eventId: '1', eventType: 'document.received', aggregateType: 'Document', aggregateId: 'd1', payload: { documentId: 'd1' }, occurredAt: new Date().toISOString() };
@@ -463,11 +463,16 @@ describe('Documents and tracking (M5)', () => {
     expect(await prisma.auditLog.count({ where: { action: 'DOCUMENT_VIEWED', entityId: passport } })).toBe(4); // owner, agent, admin, own operator
   });
 
-  it('T-10: the group invite link is shown to paid travellers only', async () => {
+  it('T-10: the group invite link is shown to paid travellers who asked to join, once the visa is approved', async () => {
     const cohort = await makeCohort((await makeOperator()).id, { inviteUrl: 'https://chat.whatsapp.com/InviteCode123' });
     const paid = await traveller(cohort.id);
     const held = await traveller(cohort.id, { status: 'HELD' });
-    expect((await paid.get(`/bookings/${paid.bookingId}/documents`)).body.groupInviteUrl).toBe('https://chat.whatsapp.com/InviteCode123');
+    const link = async () => (await paid.get(`/bookings/${paid.bookingId}/documents`)).body.groupInviteUrl;
+    expect(await link()).toBeNull();
+    expect((await paid.put(`/bookings/${paid.bookingId}/group`, { group: 'MAIN', agreed: true })).status).toBe(200);
+    expect(await link()).toBeNull();
+    await prisma.$executeRaw`UPDATE "Booking" SET "currentStage" = 'VISA_APPROVED' WHERE id = ${paid.bookingId}::uuid`;
+    expect(await link()).toBe('https://chat.whatsapp.com/InviteCode123');
     expect((await held.get(`/bookings/${held.bookingId}/documents`)).body.groupInviteUrl).toBeNull();
   });
 

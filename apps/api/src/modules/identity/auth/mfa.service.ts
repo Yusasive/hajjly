@@ -1,9 +1,9 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { User } from '@prisma/client';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
-import type { MfaEnrolment } from '@hajjly/shared';
+import type { MfaEnrolment, TwoStepStatus } from '@hajjly/shared';
 import { AuditService } from '../../../platform/audit/audit.service';
 import { FieldCipher } from '../../../platform/crypto/field-cipher';
 import { ApiError } from '../../../platform/http/api-error';
@@ -20,10 +20,15 @@ interface MfaTokenClaims {
 const MFA_TOKEN_TTL_SECONDS = 5 * 60;
 const MAX_ATTEMPTS = 5;
 
+const RECOVERY_CODES = 8;
+/** No 0/O or 1/I: they are copied by hand. */
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const hashRecovery = (userId: string, code: string) => createHash('sha256').update(`${userId}:${code.replace('-', '').toUpperCase()}`).digest('hex');
+
 const invalid = (message = 'That code is not right.') => new ApiError('MFA_INVALID', message, HttpStatus.BAD_REQUEST);
 
 /**
- * Second factor for staff and operators (TRD 9.1). The email code proves the
+ * Second factor: required for staff and operators (TRD 9.1), optional for travellers. The email code proves the
  * inbox; this proves the device. Secrets are stored encrypted (FieldCipher)
  * and each code can be used once.
  */
@@ -60,15 +65,16 @@ export class MfaService {
     if (attempts > MAX_ATTEMPTS) throw invalid('Too many wrong codes. Start signing in again.');
 
     const enrolling = !user.mfaSecret;
+    if (!enrolling && code.length !== 6) {
+      await this.useRecoveryCode(user, code);
+      const unused = await this.redis.set(`mfa:token-used:${claims.jti}`, '1', 'EX', MFA_TOKEN_TTL_SECONDS, 'NX');
+      if (unused !== 'OK') throw ApiError.unauthenticated('This sign-in has already been completed.');
+      return user;
+    }
     const encrypted = user.mfaSecret ?? (await this.redis.get(`mfa:pending:${user.id}`));
     if (!encrypted) throw invalid('Set up your authenticator app first.');
 
-    const step = verifyTotp(this.cipher.decrypt(encrypted), code);
-    if (step === null) throw invalid();
-
-    // A code is valid for up to 90 seconds; refuse to accept the same one twice.
-    const fresh = await this.redis.set(`mfa:used:${user.id}:${step}`, '1', 'EX', 120, 'NX');
-    if (fresh !== 'OK') throw invalid('That code was already used. Wait for the next one.');
+    await this.checkCode(user.id, encrypted, code);
     const tokenFresh = await this.redis.set(`mfa:token-used:${claims.jti}`, '1', 'EX', MFA_TOKEN_TTL_SECONDS, 'NX');
     if (tokenFresh !== 'OK') throw ApiError.unauthenticated('This sign-in has already been completed.');
 
@@ -80,6 +86,95 @@ export class MfaService {
       await this.redis.del(`mfa:pending:${user.id}`);
     }
     return user;
+  }
+
+  // ------------------------------------------------------------ Travellers: optional, managed while signed in
+
+  async status(userId: string): Promise<TwoStepStatus> {
+    const u = await this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { mfaSecret: true, mfaRecovery: true } });
+    return { enabled: !!u.mfaSecret, recoveryCodesLeft: u.mfaSecret ? u.mfaRecovery.length : 0 };
+  }
+
+  async start(userId: string): Promise<MfaEnrolment> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.mfaSecret) throw new ApiError('CONFLICT', 'Two-step sign-in is already on.', HttpStatus.CONFLICT);
+    const secret = generateTotpSecret();
+    await this.redis.set(`mfa:pending:${userId}`, this.cipher.encrypt(secret), 'EX', 15 * 60);
+    return { secret, otpauthUrl: otpauthUrl(secret, user.email ?? userId) };
+  }
+
+  /** Turns it on once the app shows the right code. Returns the recovery codes, which are never shown again. */
+  async turnOn(userId: string, code: string): Promise<string[]> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.mfaSecret) throw new ApiError('CONFLICT', 'Two-step sign-in is already on.', HttpStatus.CONFLICT);
+    const pending = await this.redis.get(`mfa:pending:${userId}`);
+    if (!pending) throw invalid('This setup has expired. Start again.');
+    await this.limitGuesses(userId);
+    await this.checkCode(userId, pending, code);
+    const codes = await this.saveRecoveryCodes(userId, 'TWO_STEP_ON', { mfaSecret: pending });
+    await this.redis.del(`mfa:pending:${userId}`);
+    return codes;
+  }
+
+  async newRecoveryCodes(userId: string, code: string): Promise<string[]> {
+    await this.assertStepUp(userId, code, true);
+    return this.saveRecoveryCodes(userId, 'TWO_STEP_CODES_RENEWED');
+  }
+
+  async turnOff(userId: string, code: string): Promise<void> {
+    await this.assertStepUp(userId, code, true);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { mfaSecret: null, mfaRecovery: [] } });
+      await this.audit.record(tx, { action: 'TWO_STEP_OFF', entityType: 'User', entityId: userId });
+    });
+  }
+
+  /** Asks for a fresh code before something that cannot be undone. Passes when two-step sign-in is off, unless it must be on. */
+  async assertStepUp(userId: string, code: string | undefined, mustBeOn = false): Promise<void> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!user.mfaSecret) {
+      if (mustBeOn) throw new ApiError('CONFLICT', 'Two-step sign-in is off.', HttpStatus.CONFLICT);
+      return;
+    }
+    if (!code) throw new ApiError('MFA_REQUIRED', 'Enter the 6-digit code from your authenticator app.', HttpStatus.FORBIDDEN);
+    await this.limitGuesses(userId);
+    if (/^\d{6}$/.test(code)) await this.checkCode(userId, user.mfaSecret, code);
+    else await this.useRecoveryCode(user, code);
+  }
+
+  private async limitGuesses(userId: string): Promise<void> {
+    const key = `mfa:step-up:${userId}`;
+    const attempts = await this.redis.incr(key);
+    if (attempts === 1) await this.redis.expire(key, 15 * 60);
+    if (attempts > MAX_ATTEMPTS * 2) throw new ApiError('RATE_LIMITED', 'Too many codes tried. Please wait 15 minutes.', HttpStatus.TOO_MANY_REQUESTS);
+  }
+
+  /** A code is valid for up to 90 seconds; the same one is never accepted twice. */
+  private async checkCode(userId: string, encrypted: string, code: string): Promise<void> {
+    const step = verifyTotp(this.cipher.decrypt(encrypted), code);
+    if (step === null) throw invalid();
+    const fresh = await this.redis.set(`mfa:used:${userId}:${step}`, '1', 'EX', 120, 'NX');
+    if (fresh !== 'OK') throw invalid('That code was already used. Wait for the next one.');
+  }
+
+  private async useRecoveryCode(user: User, code: string): Promise<void> {
+    const hash = hashRecovery(user.id, code);
+    await this.prisma.$transaction(async (tx) => {
+      // One statement, so two sign-ins cannot both use the same code.
+      const used = await tx.$executeRaw`UPDATE "User" SET "mfaRecovery" = array_remove("mfaRecovery", ${hash}), "updatedAt" = now() WHERE id = ${user.id}::uuid AND ${hash} = ANY("mfaRecovery")`;
+      if (!used) throw invalid();
+      await this.audit.record(tx, { action: 'TWO_STEP_RECOVERY_USED', entityType: 'User', entityId: user.id, actorId: user.id, actorRole: user.role });
+    });
+  }
+
+  private async saveRecoveryCodes(userId: string, action: string, extra: { mfaSecret?: string } = {}): Promise<string[]> {
+    const part = () => Array.from({ length: 4 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
+    const codes = Array.from({ length: RECOVERY_CODES }, () => `${part()}-${part()}`);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: userId }, data: { ...extra, mfaRecovery: codes.map((c) => hashRecovery(userId, c)) } });
+      await this.audit.record(tx, { action, entityType: 'User', entityId: userId });
+    });
+    return codes;
   }
 
   private async readToken(token: string): Promise<{ user: User; claims: MfaTokenClaims }> {

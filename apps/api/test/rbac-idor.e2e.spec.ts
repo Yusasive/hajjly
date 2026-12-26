@@ -137,34 +137,20 @@ describe('RBAC matrix, IDOR isolation & staff invites (e2e)', () => {
     });
   });
 
-  describe('automatic staff invite set-password flow', () => {
-    it('sends a set-password code on staff invite so the new agent can set a password and reach MFA', async () => {
+  describe('staff invitation', () => {
+    it('emails the new agent an invitation without a code, and the emailed sign-in code leads to MFA', async () => {
       const inviteEmail = uniqueEmail('invited-agent');
-      const created = await admin.post('/staff/staff-users', {
-        email: inviteEmail,
-        firstName: 'Amina',
-        lastName: 'Bello',
-        role: 'AGENT',
-      });
+      const created = await admin.post('/staff/staff-users', { email: inviteEmail, firstName: 'Amina', lastName: 'Bello', role: 'AGENT' });
       expect(created.status).toBe(201);
 
-      const setupCode = messages.lastCodeFor(inviteEmail);
-      expect(setupCode).toMatch(/^\d{6}$/);
+      const invite = messages.email.filter((m) => m.to === inviteEmail).at(-1);
+      expect(invite?.subject).toMatch(/invited to Hajjly/);
+      expect(invite?.text).toContain('/auth');
+      expect(invite?.text).not.toMatch(/\b\d{6}\b/);
 
-      const invitedClient = await new Client(app).init();
-      const reset = await invitedClient.post('/auth/password/reset', {
-        email: inviteEmail,
-        code: setupCode,
-        newPassword: 'InvitedAgent123!',
-      });
-      expect(reset.status).toBe(204);
-
-      const login = await invitedClient.post('/auth/login', {
-        email: inviteEmail,
-        password: 'InvitedAgent123!',
-      });
-      expect(login.status).toBe(200);
-      expect(login.body.kind).toBe('MFA_REQUIRED');
+      const signIn = await (await new Client(app).init()).signIn(messages, inviteEmail);
+      expect(signIn.status).toBe(200);
+      expect(signIn.body).toMatchObject({ kind: 'MFA_REQUIRED', enrolmentRequired: true });
     });
   });
 });

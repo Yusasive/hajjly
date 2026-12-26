@@ -1,33 +1,69 @@
 'use client';
 
-import type { BookingView, SupportThreadView } from '@hajjly/shared';
-import { Button, Card, Field, Notice } from '@hajjly/ui';
-import { useQuery } from '@tanstack/react-query';
+import type { SupportThreadView } from '@hajjly/shared';
+import { Button, Field, Notice } from '@hajjly/ui';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense, useState, type FormEvent } from 'react';
 import { Select, TextArea } from '@/components/forms/inputs';
-import { StatusBadge } from '@/components/status-badge';
-import { api, ApiClientError } from '@/lib/api';
+import { Thread } from '@/components/traveller/thread';
+import { errorText, fieldErrors, Loading, PageHead, Panel, Tag } from '@/components/traveller/ui';
+import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
-import { useMe } from '@/lib/session';
+import { MESSAGE_TOPICS, pickBooking, useBookings } from '@/lib/traveller';
 
-/** T-11: ask Hajjly a question and see the replies. */
-export default function SupportPage() {
-  const me = useMe();
+export default function MessagesPage() {
+  return <Suspense><Messages /></Suspense>;
+}
+
+/** T-11: the latest conversation, ready to reply to. Links from other pages open a new one. */
+function Messages() {
+  const params = useSearchParams();
+  const topic = params.get('about');
+  const [writing, setWriting] = useState(!!topic || params.has('new'));
+  const threads = useQuery({ queryKey: ['support'], queryFn: () => api<SupportThreadView[]>('/support/threads') });
+  if (threads.error) return <Notice tone="error">We couldn’t load your messages. Refresh the page to try again.</Notice>;
+  if (!threads.data) return <Loading />;
+
+  const list = [...threads.data].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
+  const compose = writing || list.length === 0;
+  const others = compose ? list : list.slice(1);
+  return (
+    <div className="tp-page">
+      <PageHead title="Messages">Ask us anything about your trip. We’ll reply here, and let you know when we do.</PageHead>
+      {compose ? <NewMessage subject={MESSAGE_TOPICS[topic ?? ''] ?? ''} booking={params.get('booking')} onCancel={list.length ? () => setWriting(false) : undefined} /> : <Thread id={list[0]!.id} />}
+      {!compose && <button type="button" className="tp-b tp-dark" onClick={() => setWriting(true)}>Ask about something else</button>}
+      {others.length > 0 && (
+        <Panel title={compose ? 'Your conversations' : 'Earlier conversations'}>
+          <ul className="tp-list">
+            {others.map((t) => (
+              <li key={t.id}>
+                <Link href={`/support/${t.id}`} className="tp-item">
+                  <span><strong className="font-semibold">{t.subject}</strong><br /><span className="tp-soft">{formatDateTime(t.lastMessageAt)}</span></span>
+                  <Tag tone={t.status === 'PENDING_TRAVELLER' ? 'good' : undefined}>{t.status === 'PENDING_TRAVELLER' ? 'We replied' : t.status === 'RESOLVED' ? 'Closed' : 'With us'}</Tag>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+    </div>
+  );
+}
+
+function NewMessage({ subject: initial, booking, onCancel }: { subject: string; booking: string | null; onCancel?: () => void }) {
   const router = useRouter();
-  const threads = useQuery({ queryKey: ['support'], queryFn: () => api<SupportThreadView[]>('/support/threads'), enabled: !!me.data });
-  const bookings = useQuery({ queryKey: ['bookings'], queryFn: () => api<BookingView[]>('/bookings'), enabled: !!me.data });
-  const [subject, setSubject] = useState('');
+  const queryClient = useQueryClient();
+  const bookings = useBookings();
+  const [subject, setSubject] = useState(initial);
   const [body, setBody] = useState('');
-  const [bookingId, setBookingId] = useState('');
+  const [chosen, setChosen] = useState<string>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (me.data === null) router.replace('/auth?next=/support');
-  }, [me.data, router]);
+  const list = bookings.data ?? [];
+  const bookingId = chosen ?? (list.find((b) => b.id === booking) ?? pickBooking(list))?.id ?? '';
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -36,52 +72,33 @@ export default function SupportPage() {
     setError(undefined);
     try {
       const t = await api<SupportThreadView>('/support/threads', { method: 'POST', body: { subject, body, ...(bookingId ? { bookingId } : {}) } });
+      void queryClient.invalidateQueries({ queryKey: ['support'], exact: true });
       router.push(`/support/${t.id}`);
     } catch (err) {
-      const fields = (err instanceof ApiClientError ? err.details.fields : undefined) as Record<string, string[]> | undefined;
-      if (fields) setErrors(Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v[0]!])));
-      else setError(err instanceof Error ? err.message : 'Failed');
-    } finally {
+      const fields = fieldErrors(err);
+      if (fields) setErrors(fields);
+      else setError(errorText(err, 'We couldn’t send that. Try again.'));
       setBusy(false);
     }
   };
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <p className="text-xs font-bold uppercase tracking-wider text-[#5c7267]">Traveller support</p>
-        <h1 className="font-serif text-2xl font-semibold text-[#11241c] sm:text-3xl">Help &amp; Support</h1>
-        <p className="text-sm text-[#5c7267]">A Hajjly case agent replies directly here and sends you an email or SMS alert.</p>
-      </div>
-      <Card>
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <h2 className="font-sans text-lg font-semibold text-[#11241c]">Ask Hajjly</h2>
-          <Field label="What is it about?" value={subject} onChange={(e) => setSubject(e.target.value)} error={errors.subject} />
-          {!!bookings.data?.length && (
-            <Select label="Booking (optional)" value={bookingId} onChange={(e) => setBookingId(e.target.value)}>
-              <option value="">Not about a booking</option>
-              {bookings.data.map((b) => <option key={b.id} value={b.id}>{b.cohort.title} ({b.reference})</option>)}
-            </Select>
-          )}
-          <TextArea label="Your message" className="min-h-32" value={body} onChange={(e) => setBody(e.target.value)} error={errors.body} />
-          {error && <Notice tone="error">{error}</Notice>}
-          <Button type="submit" loading={busy}>Send message</Button>
-        </form>
-      </Card>
-      {!!threads.data?.length && (
-        <section className="flex flex-col gap-2.5">
-          <h2 className="font-sans text-lg font-semibold text-[#11241c]">Your requests</h2>
-          {threads.data.map((t) => (
-            <Link key={t.id} href={`/support/${t.id}`} className="flex items-center justify-between gap-3 rounded-2xl border border-[#e4ebe6] bg-white p-4 transition-colors hover:bg-[#f7faf8]">
-              <span>
-                <span className="font-semibold text-[#11241c]">{t.subject}</span>
-                <span className="block text-xs text-[#5c7267]">{formatDateTime(t.lastMessageAt)}</span>
-              </span>
-              <StatusBadge status={t.status === 'PENDING_TRAVELLER' ? 'REPLIED' : t.status} />
-            </Link>
-          ))}
-        </section>
-      )}
-    </div>
+    <Panel title="Write to us">
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Field label="What is it about?" value={subject} onChange={(e) => setSubject(e.target.value)} error={errors.subject} />
+        {list.length > 0 && (
+          <Select label="Which booking?" value={bookingId} onChange={(e) => setChosen(e.target.value)}>
+            {list.map((b) => <option key={b.id} value={b.id}>{b.cohort.title} ({b.reference})</option>)}
+            <option value="">Not about a booking</option>
+          </Select>
+        )}
+        <TextArea label="Your message" className="min-h-36" value={body} onChange={(e) => setBody(e.target.value)} error={errors.body} />
+        {error && <Notice tone="error">{error}</Notice>}
+        <div className="tp-row">
+          <Button type="submit" loading={busy}>Send</Button>
+          {onCancel && <button type="button" className="tp-link" onClick={onCancel}>Back to my messages</button>}
+        </div>
+      </form>
+    </Panel>
   );
 }

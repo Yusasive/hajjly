@@ -1,26 +1,41 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import {
   acceptTermsSchema,
+  addFamilySchema,
   APPLICATION_STATUSES,
   applicationDecisionSchema,
   cancelBookingSchema,
   communityApplicationSchema,
+  keepTogetherSchema,
+  moveSchema,
+  timeDecisionSchema,
+  timeRequestSchema,
   type ApplicationReviewView,
   type BookingView,
   type CohortBookingRow,
   type DecisionResult,
+  type MoveOption,
+  type TimeRequestView,
 } from '@hajjly/shared';
 import { z } from 'zod';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { CurrentUser, Roles, STAFF, type AuthUser } from '../identity';
 import { ApplicationsService } from './applications.service';
 import { BookingsService } from './bookings.service';
+import { FamilyService } from './family.service';
+import { MovesService } from './moves.service';
+import { PlansService } from './plans.service';
 
 /** T-05, T-06: traveller reservations, applications and bookings. */
 @Roles('TRAVELLER')
 @Controller()
 export class TravellerBookingsController {
-  constructor(private readonly bookings: BookingsService) {}
+  constructor(
+    private readonly bookings: BookingsService,
+    private readonly plans: PlansService,
+    private readonly moves: MovesService,
+    private readonly family: FamilyService,
+  ) {}
 
   @Post('cohorts/:id/reservations')
   reserve(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) cohortId: string): Promise<BookingView> {
@@ -45,13 +60,45 @@ export class TravellerBookingsController {
   @Post('bookings/:id/accept-terms')
   @HttpCode(HttpStatus.OK)
   acceptTerms(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(acceptTermsSchema)) body: z.output<typeof acceptTermsSchema>): Promise<BookingView> {
-    return this.bookings.acceptTerms(user.id, id, body.termsVersion);
+    return this.bookings.acceptTerms(user.id, id, body.termsVersion, body.plan);
   }
 
   @Post('bookings/:id/cancel')
   @HttpCode(HttpStatus.OK)
   cancel(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(cancelBookingSchema)) body: z.output<typeof cancelBookingSchema>): Promise<BookingView> {
     return this.bookings.cancelForUser(user.id, id, body.reason);
+  }
+
+  /** Asks staff to move the next payment date. */
+  @Post('bookings/:id/time-requests')
+  async askForTime(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(timeRequestSchema)) body: z.output<typeof timeRequestSchema>): Promise<BookingView> {
+    await this.plans.requestTime(user.id, id, body);
+    return this.bookings.getForUser(user.id, id);
+  }
+
+  /** Trips with a seat for someone who missed a payment. */
+  @Get('bookings/:id/move-options')
+  moveOptions(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<MoveOption[]> {
+    return this.moves.options(user.id, id);
+  }
+
+  /** Confirms the new trip, or takes another. The answer is the booking that now holds the seat. */
+  @Post('bookings/:id/move')
+  @HttpCode(HttpStatus.OK)
+  move(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(moveSchema)) body: z.output<typeof moveSchema>): Promise<BookingView> {
+    return this.moves.choose(user.id, id, body);
+  }
+
+  /** Asks for a seat for a family member in the same cohort. */
+  @Post('bookings/:id/family')
+  async addFamily(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(addFamilySchema)) body: z.output<typeof addFamilySchema>): Promise<BookingView> {
+    return this.bookings.getForUser(user.id, await this.family.add(user.id, id, body));
+  }
+
+  @Put('bookings/:id/keep-together')
+  async keepTogether(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(keepTogetherSchema)) body: z.output<typeof keepTogetherSchema>): Promise<BookingView> {
+    await this.family.setKeepTogether(user.id, id, body.keepTogether);
+    return this.bookings.getForUser(user.id, id);
   }
 }
 
@@ -64,7 +111,19 @@ export class StaffBookingsController {
   constructor(
     private readonly applications: ApplicationsService,
     private readonly bookings: BookingsService,
+    private readonly plans: PlansService,
   ) {}
+
+  @Get('time-requests')
+  timeRequests(): Promise<TimeRequestView[]> {
+    return this.plans.timeRequests();
+  }
+
+  @Post('time-requests/:id/decision')
+  @HttpCode(HttpStatus.OK)
+  decideTime(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(timeDecisionSchema)) body: z.output<typeof timeDecisionSchema>): Promise<TimeRequestView> {
+    return this.plans.decideTime(user.id, id, body.decision === 'APPROVE', body.note);
+  }
 
   @Get('applications')
   list(@Query(new ZodPipe(listQuery)) q: z.output<typeof listQuery>): Promise<ApplicationReviewView[]> {

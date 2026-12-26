@@ -1,6 +1,6 @@
 'use client';
 
-import { formatMoney, type CohortAdminView, type CohortBookingRow, type PackageView } from '@hajjly/shared';
+import { formatMoney, type CohortAdminView, type CohortBookingRow, type HelloView, type PackageView } from '@hajjly/shared';
 import { Button, Field, Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -53,8 +53,8 @@ export default function StaffCohort() {
                 variant="secondary"
                 disabled={busy}
                 onClick={() => {
-                  const reason = prompt('Why is this cohort being cancelled? Every paid traveller gets a full refund, and every booking is cancelled.');
-                  if (reason && confirm(`Cancel "${c.title}" for everyone? This cannot be undone.`)) void act(() => api(`/staff/cohorts/${id}/cancel`, { method: 'POST', body: { reason } }), 'Cancelled. Refunds are being created; a second admin approves them on the Refunds page.');
+                  const reason = prompt('Why is this cohort being cancelled? Everyone who has paid chooses another trip or a full refund. Anyone who doesn’t choose within 7 days is refunded.');
+                  if (reason && confirm(`Cancel "${c.title}" for everyone? This cannot be undone.`)) void act(() => api(`/staff/cohorts/${id}/cancel`, { method: 'POST', body: { reason } }), 'Cancelled. Travellers who have paid are being asked to choose another trip or a refund. Refunds show on the Refunds page as they choose.');
                 }}
               >
                 Cancel cohort
@@ -106,7 +106,17 @@ export default function StaffCohort() {
           </section>
         )}
 
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink/10 bg-white p-6">
+          <div>
+            <h2 className="text-xl font-semibold">Trip details</h2>
+            <p className="text-sm text-ink/70">{c.hasTripInfo ? 'Flights, hotels, guides and the day-by-day plan travellers see.' : 'Nothing yet. Travellers see “to follow” until an admin adds flights, hotels and guides.'}</p>
+          </div>
+          <Link href={`/staff/cohorts/${id}/trip`} className="font-medium text-pine underline">{isAdmin ? 'Edit trip details' : 'See trip details'}</Link>
+        </section>
+
         {c.status !== 'DRAFT' && <CohortBookings cohortId={c.id} isAdmin={isAdmin} />}
+
+        {c.status !== 'DRAFT' && <Hellos cohortId={c.id} />}
 
         {isAdmin && c.status !== 'DRAFT' && c.status !== 'CANCELLED' && <LiveEdits cohort={c} onSaved={(v) => queryClient.setQueryData(key, v)} />}
       </div>
@@ -118,6 +128,7 @@ export default function StaffCohort() {
 function LiveEdits({ cohort, onSaved }: { cohort: CohortAdminView; onSaved: (v: CohortAdminView) => void }) {
   const [title, setTitle] = useState(cohort.title);
   const [invite, setInvite] = useState('');
+  const [womens, setWomens] = useState('');
   const [msg, setMsg] = useState<string>();
   return (
     <form
@@ -125,8 +136,9 @@ function LiveEdits({ cohort, onSaved }: { cohort: CohortAdminView; onSaved: (v: 
       onSubmit={async (e) => {
         e.preventDefault();
         try {
-          onSaved(await api<CohortAdminView>(`/staff/cohorts/${cohort.id}`, { method: 'PATCH', body: { title, ...(invite ? { groupInviteUrl: invite } : {}) } }));
+          onSaved(await api<CohortAdminView>(`/staff/cohorts/${cohort.id}`, { method: 'PATCH', body: { title, ...(invite ? { groupInviteUrl: invite } : {}), ...(womens ? { womensInviteUrl: womens } : {}) } }));
           setInvite('');
+          setWomens('');
           setMsg('Saved.');
         } catch (err) {
           setMsg(err instanceof Error ? err.message : 'Failed');
@@ -136,10 +148,34 @@ function LiveEdits({ cohort, onSaved }: { cohort: CohortAdminView; onSaved: (v: 
       <h2 className="text-xl font-semibold">Edit</h2>
       <p className="text-sm text-ink/60">Dates, sizes, deadlines and package are fixed once published.</p>
       <Field label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-      <Field label="WhatsApp group invite link" type="url" placeholder={cohort.hasGroupInvite ? 'Set. Enter a new link to replace it.' : 'https://chat.whatsapp.com/…'} value={invite} onChange={(e) => setInvite(e.target.value)} hint="Stored encrypted. Shown only to travellers who have paid." />
+      <Field label="WhatsApp group invite link" type="url" placeholder={cohort.hasGroupInvite ? 'Set. Enter a new link to replace it.' : 'https://chat.whatsapp.com/…'} value={invite} onChange={(e) => setInvite(e.target.value)} hint="Stored encrypted. Shown only to travellers who asked to join, once their visa is approved." />
+      <Field label="Women’s group invite link (optional)" type="url" placeholder={cohort.hasWomensInvite ? 'Set. Enter a new link to replace it.' : 'https://chat.whatsapp.com/…'} value={womens} onChange={(e) => setWomens(e.target.value)} hint="Add this only if a woman runs the group and checks who joins." />
       {msg && <Notice>{msg}</Notice>}
       <Button type="submit">Save</Button>
     </form>
+  );
+}
+
+/** What travellers have written to each other, so staff can take something down. */
+function Hellos({ cohortId }: { cohortId: string }) {
+  const queryClient = useQueryClient();
+  const key = ['staff', 'hellos', cohortId];
+  const list = useQuery({ queryKey: key, queryFn: () => api<HelloView[]>(`/staff/cohorts/${cohortId}/hellos`) });
+  const [error, setError] = useState<string>();
+  if (!list.data?.length) return null;
+  return (
+    <section className="rounded-2xl border border-ink/10 bg-white p-6">
+      <h2 className="mb-3 text-xl font-semibold">Hellos</h2>
+      {error && <Notice tone="error">{error}</Notice>}
+      <ul className="divide-y divide-ink/10">
+        {list.data.map((h) => (
+          <li key={h.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
+            <div><p className="font-medium">{h.name}{h.work && <span className="font-normal text-ink/70">, {h.work}</span>}</p><p>{h.body}</p></div>
+            <button type="button" className="text-sm font-medium text-pine underline" aria-label={`Take down ${h.name}’s message`} onClick={() => { if (confirm(`Take down ${h.name}’s message?`)) api(`/staff/hellos/${h.id}`, { method: 'DELETE' }).then(() => queryClient.invalidateQueries({ queryKey: key })).catch((err: Error) => setError(err.message)); }}>Take down</button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -178,7 +214,7 @@ function CohortBookings({ cohortId, isAdmin }: { cohortId: string; isAdmin: bool
             <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
             <td className="px-4 py-3">{r.status === 'HELD' && r.holdExpiresAt ? formatDateTime(r.holdExpiresAt) : '—'}</td>
             <td className="px-4 py-3 text-right">
-              {isAdmin && r.status === 'HELD' && <button className="text-sm font-medium text-pine" onClick={() => setOfflineFor(r)}>Record bank transfer</button>}
+              {isAdmin && (r.status === 'HELD' || r.status === 'PAID') && <button className="text-sm font-medium text-pine" onClick={() => setOfflineFor(r)}>Record bank transfer</button>}
             </td>
           </tr>
         ))}
@@ -187,20 +223,21 @@ function CohortBookings({ cohortId, isAdmin }: { cohortId: string; isAdmin: bool
   );
 }
 
-/** P-05: amount must equal the booking total; proof is required. */
+/** P-05: the next payment on the plan, or everything left; proof is required. */
 function OfflinePayment({ row, onClose, onDone }: { row: CohortBookingRow; onClose: () => void; onDone: () => void }) {
   const [paidAt, setPaidAt] = useState(new Date().toISOString().slice(0, 10));
   const [bankReference, setBankReference] = useState('');
   const [file, setFile] = useState<File>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const total = formatMoney({ amountMinor: row.totalMinor, currency: 'NGN' });
+  const [naira, setNaira] = useState(String(Number(row.totalMinor) / 100));
+  const amountMinor = String(Math.round(Number(naira || 0) * 100));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!file) return setError('Attach the transfer slip or bank statement.');
     const form = new FormData();
-    form.set('amountMinor', row.totalMinor);
+    form.set('amountMinor', amountMinor);
     form.set('paidAt', paidAt);
     form.set('bankReference', bankReference);
     form.set('proof', file);
@@ -217,8 +254,9 @@ function OfflinePayment({ row, onClose, onDone }: { row: CohortBookingRow; onClo
   return (
     <form onSubmit={submit} className="mb-4 flex flex-col gap-4 rounded-2xl border border-gold/40 bg-gold/10 p-5">
       <p className="font-semibold">Record a bank transfer for {row.reference} ({row.traveller.name})</p>
-      <p className="text-sm text-ink/70">Only for a transfer made straight to the operator for the full total of <strong>{total}</strong>. Hajjly's fee is then collected from the operator.</p>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <p className="text-sm text-ink/70">Only for a transfer made straight to the operator of the next payment on their plan, or everything left. Hajjly's fee is then collected from the operator.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Amount (₦)" inputMode="decimal" value={naira} onChange={(e) => setNaira(e.target.value.replace(/[^\d.]/g, ''))} required />
         <Field label="Date paid" type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} required />
         <Field label="Bank reference" value={bankReference} onChange={(e) => setBankReference(e.target.value)} required />
         <label className="flex flex-col gap-1.5 text-sm font-medium">
@@ -228,7 +266,7 @@ function OfflinePayment({ row, onClose, onDone }: { row: CohortBookingRow; onClo
       </div>
       {error && <Notice tone="error">{error}</Notice>}
       <div className="flex gap-2">
-        <Button type="submit" loading={busy}>Record {total}</Button>
+        <Button type="submit" loading={busy}>Record {formatMoney({ amountMinor, currency: 'NGN' })}</Button>
         <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
       </div>
     </form>

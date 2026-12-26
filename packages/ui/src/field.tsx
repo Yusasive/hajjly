@@ -25,9 +25,9 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field({ l
         aria-invalid={error ? true : undefined}
         aria-describedby={[hintId, errorId].filter(Boolean).join(' ') || undefined}
         className={cn(
-          'min-h-11 rounded-xl border bg-white px-3.5 text-sm text-[#11241c] placeholder:text-[#5c7267]/60 transition-colors',
-          'focus:border-[#0d6b47] focus:outline-2 focus:outline-offset-1 focus:outline-[#0d6b47]/30',
-          error ? 'border-[#b91c1c]' : 'border-[#d8e3dc]',
+          'min-h-11 rounded-xl border bg-white px-3.5 text-sm text-(--ui-text,#11241c) placeholder:text-(--ui-placeholder,#5c726799)',
+          'focus:border-(--ui-focus,#0d6b47) focus:outline-2 focus:outline-offset-1 focus:outline-(--ui-focus,#0d6b474d)',
+          error ? 'border-[#b91c1c]' : 'border-(--ui-border,#d8e3dc)',
           className,
         )}
         {...props}
@@ -38,7 +38,7 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field({ l
         </p>
       )}
       {error && (
-        <p id={errorId} className="text-sm text-clay" role="alert">
+        <p id={errorId} className="ui-error text-sm text-clay" role="alert">
           {error}
         </p>
       )}

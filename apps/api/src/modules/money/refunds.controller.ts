@@ -1,16 +1,21 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { initiateRefundSchema, REFUND_STATUSES, refundDecisionSchema, refundQuoteQuery, rejectRefundSchema, type RefundQuote, type RefundView, type TravellerRefundView } from '@hajjly/shared';
+import { cancelSeatSchema, initiateRefundSchema, REFUND_STATUSES, refundDecisionSchema, refundQuoteQuery, rejectRefundSchema, type BookingView, type RefundQuote, type RefundView, type TravellerRefundView } from '@hajjly/shared';
 import { z } from 'zod';
 import { Idempotent } from '../../platform/http/idempotency.interceptor';
 import { ZodPipe } from '../../platform/http/zod.pipe';
-import { CurrentUser, Roles, STAFF, type AuthUser } from '../identity';
+import { BookingsService } from '../booking';
+import { CurrentUser, MfaService, Roles, STAFF, type AuthUser } from '../identity';
 import { RefundsService } from './refunds.service';
 
 /** P-06: the traveller sees refund status; T-12 (P1): what a cancellation would refund. */
 @Roles('TRAVELLER')
 @Controller('bookings/:id')
 export class TravellerRefundsController {
-  constructor(private readonly refunds: RefundsService) {}
+  constructor(
+    private readonly refunds: RefundsService,
+    private readonly bookings: BookingsService,
+    private readonly mfa: MfaService,
+  ) {}
 
   @Get('refunds')
   list(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<TravellerRefundView[]> {
@@ -20,6 +25,16 @@ export class TravellerRefundsController {
   @Get('refund-quote')
   quote(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<RefundQuote> {
     return this.refunds.quoteForTraveller(user.id, id);
+  }
+
+  /** Cancels a paid seat for the refund just shown. Asks for an authenticator code when two-step sign-in is on. */
+  @Post('cancel-seat')
+  @HttpCode(HttpStatus.OK)
+  @Idempotent()
+  async cancelSeat(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(cancelSeatSchema)) body: z.output<typeof cancelSeatSchema>): Promise<BookingView> {
+    await this.mfa.assertStepUp(user.id, body.code);
+    await this.refunds.cancelForTraveller(user.id, id, BigInt(body.expectedRefundMinor));
+    return this.bookings.getForUser(user.id, id);
   }
 }
 

@@ -27,6 +27,8 @@ export interface TemplateView {
 export interface TemplatePreview {
   subject: string | null;
   body: string;
+  /** The finished email, for the EMAIL channel. */
+  html?: string;
 }
 
 export interface InAppNotice {
@@ -90,4 +92,46 @@ export interface SupportThreadView {
   awaitingStaff: boolean;
   messages?: SupportMessageView[];
   createdAt: string;
+}
+
+// ------------------------------------------------------------------ Trip feedback
+
+const score = z.number().int().min(1).max(5);
+export const tripFeedbackSchema = z.object({ guide: score, hotels: score, transport: score, hajjly: score, comment: z.string().trim().max(2000).optional(), mayShare: z.boolean().default(false) });
+export type TripFeedbackInput = z.input<typeof tripFeedbackSchema>;
+export interface TripFeedbackState {
+  /** Open once the traveller is home. */
+  open: boolean;
+  given: boolean;
+}
+export interface TripFeedbackView {
+  id: string;
+  traveller: string;
+  cohortTitle: string;
+  guide: number;
+  hotels: number;
+  transport: number;
+  hajjly: number;
+  comment: string | null;
+  mayShare: boolean;
+  createdAt: string;
+}
+
+// ------------------------------------------------------------------ Activity
+
+export const ACTIVITY_KINDS = ['PAYMENT', 'DOCUMENT', 'SIGN_IN', 'BOOKING'] as const;
+export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
+export const activityQuery = z.object({ kind: z.enum(ACTIVITY_KINDS).optional(), before: z.string().regex(/^\d{1,18}$/).optional() });
+export interface ActivityEntry {
+  id: string;
+  kind: ActivityKind;
+  text: string;
+  /** "You", "Hajjly" or "Your operator". */
+  by: string;
+  at: string;
+}
+export interface ActivityPage {
+  entries: ActivityEntry[];
+  /** Pass as `before` for older entries. Null at the end. */
+  next: string | null;
 }

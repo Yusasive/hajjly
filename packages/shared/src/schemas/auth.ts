@@ -1,3 +1,5 @@
+import type { Preferences } from '../trip';
+import type { NextOfKin } from './fulfilment';
 import { z } from 'zod';
 
 const emailSchema = z
@@ -6,54 +8,14 @@ const emailSchema = z
   .toLowerCase()
   .pipe(z.email('Enter a valid email address.'));
 
-export const passwordSchema = z
-  .string()
-  .min(8, 'Password must be at least 8 characters.')
-  .max(128, 'Password must be 128 characters or fewer.')
-  .refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), 'Password must include at least one letter and one number.');
-
 const codeSchema = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code.');
 
-export const registerSchema = z.object({
-  email: emailSchema,
-  password: passwordSchema,
-  firstName: z.string().trim().min(1).max(80).optional(),
-  lastName: z.string().trim().min(1).max(80).optional(),
-});
-export type RegisterInput = z.input<typeof registerSchema>;
+/** One flow for signing up and signing in: ask for a code, then send it back. */
+export const requestCodeSchema = z.object({ email: emailSchema });
+export type RequestCodeInput = z.input<typeof requestCodeSchema>;
 
-export const loginSchema = z.object({
-  email: emailSchema,
-  password: z.string().min(1, 'Enter your password.').max(128),
-});
-export type LoginInput = z.input<typeof loginSchema>;
-
-export const verifyEmailSchema = z.object({
-  email: emailSchema,
-  code: codeSchema,
-});
-export type VerifyEmailInput = z.input<typeof verifyEmailSchema>;
-
-export const resendVerificationSchema = z.object({
-  email: emailSchema,
-});
-
-export const forgotPasswordSchema = z.object({
-  email: emailSchema,
-});
-
-export const resetPasswordSchema = z.object({
-  email: emailSchema,
-  code: codeSchema,
-  newPassword: passwordSchema,
-});
-export type ResetPasswordInput = z.input<typeof resetPasswordSchema>;
-
-export const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Enter your current password.').max(128),
-  newPassword: passwordSchema,
-});
-export type ChangePasswordInput = z.input<typeof changePasswordSchema>;
+export const verifyCodeSchema = z.object({ email: emailSchema, code: codeSchema });
+export type VerifyCodeInput = z.input<typeof verifyCodeSchema>;
 
 export interface ActiveSessionView {
   familyId: string;
@@ -84,11 +46,6 @@ export interface CodeRequestResult {
   expiresInSeconds: number;
 }
 
-export interface RegisterResult extends CodeRequestResult {
-  email: string;
-  verificationRequired: true;
-}
-
 export interface SessionResult {
   kind: 'SESSION';
   user: MeResponse;
@@ -96,10 +53,10 @@ export interface SessionResult {
   needsOnboarding: boolean;
 }
 
-/** Staff and operators get this instead of a session after password verification. */
+/** Staff and operators get this instead of a session after the email code. */
 export interface MfaChallenge {
   kind: 'MFA_REQUIRED';
-  /** Short-lived token proving the password was verified. Send it with the TOTP code. */
+  /** Short-lived token proving the email code was verified. Send it with the TOTP code. */
   mfaToken: string;
   /** True on first sign-in: call /auth/mfa/enrol to get a secret for the authenticator app. */
   enrolmentRequired: boolean;
@@ -111,8 +68,20 @@ export const mfaTokenSchema = z.object({ mfaToken: z.string().min(20).max(2000) 
 
 export const mfaVerifySchema = z.object({
   mfaToken: z.string().min(20).max(2000),
-  code: z.string().regex(/^\d{6}$/, 'Enter the 6-digit code from your authenticator app.'),
+  /** From the authenticator app, or one of a traveller's recovery codes. */
+  code: z.string().trim().toUpperCase().regex(/^(\d{6}|[A-Z0-9]{4}-?[A-Z0-9]{4})$/, 'Enter the 6-digit code from your authenticator app.'),
 });
+
+/** Two-step sign-in is optional for travellers. */
+export const twoStepCodeSchema = z.object({ code: codeSchema });
+export interface TwoStepStatus {
+  enabled: boolean;
+  recoveryCodesLeft: number;
+}
+/** Shown once: only hashes are stored. */
+export interface RecoveryCodes {
+  codes: string[];
+}
 
 export interface MfaEnrolment {
   /** Base32 secret for manual entry. */
@@ -139,4 +108,7 @@ export interface MeResponse {
   /** Set for operator users: the operator they act for. */
   operatorId: string | null;
   consents: { type: string; version: string; granted: boolean }[];
+  whatsapp: string | null;
+  nextOfKin: NextOfKin | null;
+  preferences: Preferences;
 }

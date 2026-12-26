@@ -1,14 +1,17 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
-import { Prisma, type Application, type Booking, type Cohort, type Operator, type Package } from '@prisma/client';
+import { Prisma, type Booking, type Package } from '@prisma/client';
 import {
+  CHOICE_DAYS,
   CONSENT_VERSIONS,
   nextActionFor,
   toMoney,
+  transactionCharge,
   type ApplicationStatus,
   type BookingStatus,
   type BookingView,
   type CohortBookingRow,
   type CommunityApplication,
+  type PlanChoice,
   type RefundRule,
   type Stage,
 } from '@hajjly/shared';
@@ -18,10 +21,10 @@ import { OutboxService } from '../../platform/outbox/outbox.service';
 import { PrismaService, type Tx } from '../../platform/prisma/prisma.service';
 import { CohortSeats } from '../catalogue';
 import { ApplicationStateMachine } from './application.state-machine';
+import { actsFor, mayAct } from './access';
 import { BookingStateMachine, holdExpiry } from './booking.state-machine';
-
-type CohortWithPackage = Cohort & { package: Package & { operator: Operator } };
-type FullBooking = Booking & { cohort: CohortWithPackage; application: Application | null; payments: { status: string; receiptFileKey: string | null }[] };
+import { addDays, endOfLagosDay, lagosDate } from './dates';
+import { paidTowards, PlansService } from './plans.service';
 
 const isUniqueViolation = (err: unknown) => err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 
@@ -38,6 +41,14 @@ export function snapshotOf(pkg: Package) {
   };
 }
 
+/** Paid, or waiting for the traveller to pick a new trip. */
+export const isRefundable = (b: Pick<Booking, 'status' | 'transferredToId'>) => b.status === 'PAID' || (b.status === 'TRANSFERRED' && !b.transferredToId);
+
+const VISA_STARTED: readonly string[] = ['VISA_PROCESSING', 'VISA_APPROVED', 'READY_TO_TRAVEL'];
+/** A paid traveller may take another trip while plans still allow it: before the visa is applied for, or after it is refused. */
+export const canMoveFreely = (b: Booking, paymentDeadline: Date, now = new Date()): boolean =>
+  b.status === 'PAID' && b.operatorDecision !== 'REJECTED' && (b.currentStage === 'VISA_REFUSED' || (!VISA_STARTED.includes(b.currentStage ?? '') && paymentDeadline > now));
+
 @Injectable()
 export class BookingsService {
   private readonly logger = new Logger(BookingsService.name);
@@ -47,6 +58,7 @@ export class BookingsService {
     private readonly seats: CohortSeats,
     private readonly states: BookingStateMachine,
     private readonly applications: ApplicationStateMachine,
+    private readonly plans: PlansService,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
   ) {}
@@ -121,25 +133,49 @@ export class BookingsService {
     }
   }
 
+  /** Their own bookings, and those of family they look after. */
   async listForUser(userId: string): Promise<BookingView[]> {
-    const rows = await this.prisma.booking.findMany({ where: { userId }, include: fullInclude, orderBy: { createdAt: 'desc' } });
-    return rows.map(toView);
+    await this.claimFamilySeats(userId);
+    const rows = await this.prisma.booking.findMany({ where: actsFor(userId), include: fullInclude, orderBy: { createdAt: 'desc' } });
+    return Promise.all(rows.map((r) => this.view(r, userId)));
   }
 
   /** Another traveller's booking is reported as not found (no ID probing). */
   async getForUser(userId: string, bookingId: string): Promise<BookingView> {
-    const row = await this.prisma.booking.findFirst({ where: { id: bookingId, userId }, include: fullInclude });
+    const row = await this.prisma.booking.findFirst({ where: { id: bookingId, ...actsFor(userId) }, include: fullInclude });
     if (!row) throw ApiError.notFound('Booking not found.');
-    return toView(row);
+    return this.view(row, userId);
   }
 
-  /** Traveller cancels a held seat or withdraws an application. Paid bookings go through support (T-12 is P1). */
+  /** Adds what lives on earlier bookings of the same seat: the payments made before a move. */
+  private async view(row: FullBooking, viewerId: string): Promise<BookingView> {
+    if (!row.movedFromId) return toView(row, viewerId);
+    const chain = await this.chain(this.prisma, row.id);
+    const [from, earlier] = await Promise.all([
+      this.prisma.booking.findUniqueOrThrow({ where: { id: row.movedFromId }, select: { totalMinor: true, cancelReason: true, cohort: { select: { title: true } } } }),
+      this.prisma.payment.findMany({ where: { bookingId: { in: chain.filter((id) => id !== row.id) } } }),
+    ]);
+    return toView({ ...row, payments: [...row.payments, ...earlier] }, viewerId, from);
+  }
+
+  /** This booking and the ones it replaced, newest first. Their payments all count towards the seat. */
+  async chain(db: Tx | PrismaService, bookingId: string): Promise<string[]> {
+    const ids: string[] = [];
+    for (let id: string | null = bookingId; id; ) {
+      ids.push(id);
+      const row: { movedFromId: string | null } | null = await db.booking.findUnique({ where: { id }, select: { movedFromId: true } });
+      id = row?.movedFromId ?? null;
+    }
+    return ids;
+  }
+
+  /** Traveller cancels a held seat or withdraws an application. Paid seats go through Money, with a refund. */
   async cancelForUser(userId: string, bookingId: string, reason?: string): Promise<BookingView> {
     await this.prisma.$transaction(async (tx) => {
       const booking = await this.states.lock(tx, bookingId);
-      if (booking.userId !== userId) throw ApiError.notFound('Booking not found.');
+      if (!mayAct(booking, userId)) throw ApiError.notFound('Booking not found.');
       if (booking.status === 'PAID') {
-        throw new ApiError('CONFLICT', 'Paid bookings are cancelled by Hajjly so the right refund applies. Please contact support.', HttpStatus.CONFLICT);
+        throw new ApiError('CONFLICT', 'Your seat is paid for. Cancel it from My trip, where you can see your refund first.', HttpStatus.CONFLICT);
       }
       if (booking.status === 'PENDING_APPROVAL' && booking.applicationId) {
         await this.applications.transition(tx, booking.applicationId, 'WITHDRAWN');
@@ -149,16 +185,17 @@ export class BookingsService {
     return this.getForUser(userId, bookingId);
   }
 
-  /** Records acceptance of the exact terms version on the booking (PRD 7.1 rule 5). */
-  async acceptTerms(userId: string, bookingId: string, termsVersion: number): Promise<BookingView> {
+  /** Records acceptance of the price, terms version and payment dates on the booking (PRD 7.1 rule 5). Can be changed until the first payment. */
+  async acceptTerms(userId: string, bookingId: string, termsVersion: number, plan: PlanChoice = { payments: 1 }, now = new Date()): Promise<BookingView> {
     await this.prisma.$transaction(async (tx) => {
       const booking = await this.states.lock(tx, bookingId);
-      if (booking.userId !== userId) throw ApiError.notFound('Booking not found.');
+      if (!mayAct(booking, userId)) throw ApiError.notFound('Booking not found.');
       if (booking.status !== 'HELD') throw new ApiError('CONFLICT', 'Terms are accepted while your seat is held.', HttpStatus.CONFLICT);
       if (termsVersion !== booking.termsVersion) {
         throw new ApiError('TERMS_NOT_ACCEPTED', 'These terms have changed. Please read the current version.', HttpStatus.CONFLICT, { termsVersion: booking.termsVersion });
       }
-      await tx.booking.update({ where: { id: bookingId }, data: { termsAcceptedAt: new Date() } });
+      await tx.booking.update({ where: { id: bookingId }, data: { termsAcceptedAt: now } });
+      await this.planHeld(tx, booking, plan, now);
       await this.audit.record(tx, { action: 'TERMS_ACCEPTED', entityType: 'Booking', entityId: bookingId, after: { termsVersion } });
     });
     return this.getForUser(userId, bookingId);
@@ -168,36 +205,57 @@ export class BookingsService {
 
   /** What the Money context needs to start a payment for this traveller's booking. */
   async forPayment(userId: string, bookingId: string) {
-    const b = await this.prisma.booking.findFirst({ where: { id: bookingId, userId }, include: { user: true, cohort: { include: { package: { include: { operator: true } } } } } });
+    const b = await this.prisma.booking.findFirst({ where: { id: bookingId, ...actsFor(userId) }, include: { user: true, cohort: { include: { package: { include: { operator: true } } } } } });
     if (!b) throw ApiError.notFound('Booking not found.');
-    return b;
+    const payer = b.userId === userId ? b.user : await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    return { ...b, payerEmail: payer.email };
+  }
+
+  /** The seat behind a payment link: whoever holds the link may pay for it, and nothing else. */
+  forPaymentLink(bookingId: string) {
+    return this.prisma.booking.findUniqueOrThrow({ where: { id: bookingId }, include: { user: true, cohort: { include: { package: { include: { operator: true } } } } } });
   }
 
   /**
-   * Marks the booking paid inside the Money context's transaction (TRD 6.3).
-   * PAID: the booking is now paid. NO_SEAT: it had expired and no seat is left
-   * (cancelled; the caller refunds). ALREADY_PAID / INACTIVE: nothing to pay for (the caller refunds).
+   * Puts a successful payment towards the seat, inside the Money context's transaction (TRD 6.3).
+   * The first one confirms the seat. excessMinor is what the caller must refund: everything when
+   * the seat expired and none is left (NO_SEAT), was already paid for, or the booking has ended (INACTIVE).
    */
-  async markPaid(tx: Tx, bookingId: string, paidAt: Date): Promise<'PAID' | 'NO_SEAT' | 'ALREADY_PAID' | 'INACTIVE'> {
+  async takePayment(tx: Tx, bookingId: string, payment: { id: string; amountMinor: bigint; instalmentId?: string }, paidAt: Date): Promise<{ result: 'PAID' | 'NO_SEAT' | 'ALREADY_PAID' | 'INACTIVE'; excessMinor: bigint }> {
+    const all = { excessMinor: payment.amountMinor };
     const booking = await this.states.lock(tx, bookingId);
-    if (booking.status === 'PAID') return 'ALREADY_PAID';
-    if (booking.status === 'HELD') {
-      await this.states.transition(tx, bookingId, 'PAID', { paidAt });
-      return 'PAID';
-    }
-    if (booking.status === 'EXPIRED') {
+    if (booking.status === 'HELD' || booking.status === 'EXPIRED') {
+      if (!(await tx.instalment.count({ where: { bookingId } }))) await this.planHeld(tx, booking, { payments: 1 }, paidAt);
       try {
-        await this.states.transition(tx, bookingId, 'PAID', { paidAt, reason: 'PAID_AFTER_EXPIRY' });
-        return 'PAID';
+        await this.states.transition(tx, bookingId, 'PAID', { paidAt, ...(booking.status === 'EXPIRED' ? { reason: 'PAID_AFTER_EXPIRY' } : {}) });
       } catch (err) {
-        if (err instanceof ApiError && (err.code === 'COHORT_FULL' || err.code === 'COHORT_CLOSED')) {
+        if (booking.status === 'EXPIRED' && err instanceof ApiError && (err.code === 'COHORT_FULL' || err.code === 'COHORT_CLOSED')) {
           await this.states.transition(tx, bookingId, 'CANCELLED', { reason: 'PAID_AFTER_EXPIRY_NO_SEAT' });
-          return 'NO_SEAT';
+          return { result: 'NO_SEAT', ...all };
         }
         throw err;
       }
-    }
-    return 'INACTIVE';
+    } else if (booking.status !== 'PAID') return { result: 'INACTIVE', ...all };
+
+    const excessMinor = await this.plans.settle(tx, booking, payment, paidAt);
+    if (excessMinor === payment.amountMinor) return { result: 'ALREADY_PAID', ...all };
+    return { result: 'PAID', excessMinor };
+  }
+
+  /** What a payment made now would cover: the next date, one chosen date, or everything left. Null when nothing is left. */
+  async amountDue(tx: Tx, booking: Booking, which: 'NEXT' | 'ALL' | { instalmentId: string }, now = new Date()): Promise<{ amountMinor: bigint; hajjlyFeeMinor: bigint } | null> {
+    let parts = await this.plans.of(tx, booking.id);
+    if (!parts.length && booking.status === 'HELD') parts = await this.planHeld(tx, booking, { payments: 1 }, now);
+    const unpaid = parts.filter((p) => !p.paidAt);
+    const covered = which === 'ALL' ? unpaid : which === 'NEXT' ? unpaid.slice(0, 1) : unpaid.filter((p) => p.id === which.instalmentId);
+    if (!covered.length) return null;
+    return { amountMinor: covered.reduce((a, p) => a + p.amountMinor, 0n), hajjlyFeeMinor: covered.reduce((a, p) => a + p.hajjlyFeeMinor, 0n) };
+  }
+
+  /** The first payment of a held seat is due when the hold ends; the rest run to the cohort's final date. */
+  private async planHeld(tx: Tx, booking: Booking, plan: PlanChoice, now: Date) {
+    const { paymentDeadline } = await tx.cohort.findUniqueOrThrow({ where: { id: booking.cohortId }, select: { paymentDeadline: true } });
+    return this.plans.set(tx, booking, plan, { start: lagosDate(now), firstDueAt: booking.holdExpiresAt ?? now, deadline: paymentDeadline });
   }
 
   /** Locks a booking inside the caller's transaction (Money context). */
@@ -285,26 +343,64 @@ export class BookingsService {
 
   // ------------------------------------------------------------ Refunds (called by the Money context)
 
-  /** A-07: admin cancels a paid booking as part of a refund. Releases the paid seat. */
+  /** A-07: cancels a paid booking as part of a refund and releases its seat. Also one whose traveller found no trip to move to. */
   async cancelPaidForRefund(tx: Tx, bookingId: string, reason: string): Promise<Booking> {
     const booking = await this.states.lock(tx, bookingId);
-    if (booking.status !== 'PAID') throw new ApiError('CONFLICT', 'Only a paid booking can be cancelled with a refund.', HttpStatus.CONFLICT, { status: booking.status });
+    if (!isRefundable(booking)) throw new ApiError('CONFLICT', 'Only a paid booking can be cancelled with a refund.', HttpStatus.CONFLICT, { status: booking.status });
     return this.states.transition(tx, bookingId, 'CANCELLED', { reason });
   }
 
   /**
    * TRD 5.2: a cancelled cohort cancels every active booking. Returns the status
    * the booking had, so the caller refunds the ones that were PAID. Safe to repeat.
+   * A traveller who has paid chooses between another trip and a refund: with `offerChoice`
+   * their seat is released, their payments stay, and the refund starts by itself after CHOICE_DAYS.
    */
-  async cancelForCohort(tx: Tx, bookingId: string): Promise<BookingStatus> {
+  async cancelForCohort(tx: Tx, bookingId: string, offerChoice = false, now = new Date()): Promise<BookingStatus> {
     const booking = await this.states.lock(tx, bookingId);
     const before = booking.status as BookingStatus;
     if (before === 'PENDING_APPROVAL' && booking.applicationId) {
       const app = await tx.application.findUniqueOrThrow({ where: { id: booking.applicationId } });
       if (app.status === 'PENDING' || app.status === 'WAITLISTED') await this.applications.transition(tx, booking.applicationId, 'DECLINED', { note: 'The cohort was cancelled.' });
     }
-    if (before === 'PENDING_APPROVAL' || before === 'HELD' || before === 'PAID') await this.states.transition(tx, bookingId, 'CANCELLED', { reason: 'COHORT_CANCELLED' });
+    if (before === 'PAID' && offerChoice && booking.operatorDecision !== 'REJECTED') {
+      await this.states.transition(tx, bookingId, 'TRANSFERRED', { reason: 'COHORT_CANCELLED' });
+      await tx.booking.update({ where: { id: bookingId }, data: { cancelReason: 'COHORT_CANCELLED', choiceDueAt: endOfLagosDay(addDays(lagosDate(now), CHOICE_DAYS)) } });
+      await this.outbox.write(tx, { eventType: 'booking.cohort_choice', aggregateType: 'Booking', aggregateId: bookingId, payload: { bookingId, userId: booking.userId } });
+    } else if (before === 'PENDING_APPROVAL' || before === 'HELD' || before === 'PAID') await this.states.transition(tx, bookingId, 'CANCELLED', { reason: 'COHORT_CANCELLED' });
     return before;
+  }
+
+  /** Cancelled cohorts whose travellers never chose. */
+  async choicesOverdue(now: Date, limit = 200): Promise<string[]> {
+    const rows = await this.prisma.booking.findMany({ where: { status: 'TRANSFERRED', transferredToId: null, choiceDueAt: { lt: now } }, select: { id: true }, orderBy: { choiceDueAt: 'asc' }, take: limit });
+    return rows.map((r) => r.id);
+  }
+
+  /** What the operator has spent on this visa so far. The newest figure replaces the last one. */
+  async recordVisaCost(tx: Tx, bookingId: string, costMinor: bigint): Promise<void> {
+    const b = await this.states.lock(tx, bookingId);
+    if (costMinor > b.packagePriceMinor) throw new ApiError('VALIDATION_FAILED', 'The visa cost can’t be more than the package price.', HttpStatus.BAD_REQUEST, { fields: { visaCostMinor: ['More than the package price'] } });
+    await tx.booking.update({ where: { id: bookingId }, data: { visaCostMinor: costMinor } });
+    await this.audit.record(tx, { action: 'VISA_COST_RECORDED', entityType: 'Booking', entityId: bookingId, before: { visaCostMinor: b.visaCostMinor }, after: { visaCostMinor: costMinor } });
+  }
+
+  /** The traveller tries a refused visa again: papers approved before now can be replaced. */
+  async allowVisaRetry(tx: Tx, bookingId: string, now: Date): Promise<void> {
+    await tx.booking.update({ where: { id: bookingId }, data: { visaRetryAt: now } });
+  }
+
+  async setPacking(bookingId: string, items: string[]): Promise<void> {
+    await this.prisma.booking.update({ where: { id: bookingId }, data: { packing: items } });
+  }
+
+  async setGroupChoice(tx: Tx, bookingId: string, choice: 'MAIN' | 'WOMEN' | null): Promise<void> {
+    await tx.booking.update({ where: { id: bookingId }, data: { groupChoice: choice } });
+  }
+
+  /** Paid travellers of a cohort, with what the group page shows of them. */
+  paidWithHellos(cohortId: string) {
+    return this.prisma.booking.findMany({ where: { cohortId, status: 'PAID', hello: { isNot: null } }, include: { user: true, hello: true }, orderBy: { hello: { createdAt: 'desc' } }, take: 300 });
   }
 
   /** IDs of every booking in a cohort (retention). */
@@ -370,6 +466,28 @@ export class BookingsService {
 
   // ------------------------------------------------------------ Helpers
 
+  /** Family added with an email address take their booking over once they have verified it by signing in. */
+  private async claimFamilySeats(userId: string): Promise<void> {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    if (!user.email || !user.emailVerified) return;
+    const waiting = await this.prisma.booking.findMany({ where: { claimEmail: user.email, userId: { not: userId } }, include: { user: true }, take: 10 });
+    for (const w of waiting) {
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          const b = await this.states.lock(tx, w.id);
+          if (b.claimEmail !== user.email) return;
+          await tx.booking.update({ where: { id: b.id }, data: { userId, claimEmail: null } });
+          if (b.applicationId) await tx.application.update({ where: { id: b.applicationId }, data: { userId } });
+          if (!user.firstName) await tx.user.update({ where: { id: userId }, data: { firstName: w.user.firstName, lastName: w.user.lastName } });
+          await this.audit.record(tx, { action: 'FAMILY_SEAT_CLAIMED', entityType: 'Booking', entityId: b.id, before: { userId: b.userId }, after: { userId } });
+        });
+      } catch (err) {
+        // They already have their own booking in that cohort: the family one stays with whoever added them.
+        if (!isUniqueViolation(err)) throw err;
+      }
+    }
+  }
+
   /** Travellers book only after completing their profile and accepting the privacy notice. */
   private async assertReadyToBook(userId: string): Promise<void> {
     const user = await this.prisma.user.findUniqueOrThrow({
@@ -388,7 +506,7 @@ export class BookingsService {
   }
 
   /** HJL-2027-000123 */
-  private async nextReference(tx: Tx, now: Date): Promise<string> {
+  async nextReference(tx: Tx, now: Date): Promise<string> {
     const [row] = await tx.$queryRaw<{ n: bigint }[]>`SELECT nextval('booking_reference_seq') AS n`;
     return `HJL-${now.getUTCFullYear()}-${row!.n.toString().padStart(6, '0')}`;
   }
@@ -407,14 +525,23 @@ export const fileInclude = {
 export type BookingFileContext = Prisma.BookingGetPayload<{ include: typeof fileInclude }>;
 
 export const fullInclude = {
-  cohort: { include: { package: { include: { operator: true } } } },
+  user: true,
+  cohort: { include: { batch: true, package: { include: { operator: true } } } },
   application: true,
-  payments: { select: { status: true, receiptFileKey: true } },
+  payments: true,
+  instalments: { orderBy: { sequence: 'asc' } },
+  timeRequests: { orderBy: { createdAt: 'desc' }, take: 1 },
 } satisfies Prisma.BookingInclude;
+type FullBooking = Prisma.BookingGetPayload<{ include: typeof fullInclude }>;
 
-export function toView(b: FullBooking): BookingView {
+export function toView(b: FullBooking, viewerId: string, from?: { totalMinor: bigint; cancelReason: string | null; cohort: { title: string } }): BookingView {
   const status = b.status as BookingStatus;
   const appStatus = b.application?.status as ApplicationStatus | undefined;
+  const money = (v: bigint) => toMoney(v, b.currency);
+  const paid = paidTowards(b, b.instalments).amount;
+  const left = b.totalMinor > paid ? b.totalMinor - paid : 0n;
+  const choosing = status === 'TRANSFERRED' && !b.transferredToId;
+  const asked = b.timeRequests[0];
   return {
     id: b.id,
     reference: b.reference,
@@ -427,8 +554,11 @@ export function toView(b: FullBooking): BookingView {
       returnDate: b.cohort.returnDate.toISOString().slice(0, 10),
       operatorName: b.cohort.package.operator.name,
       access: b.cohort.access,
+      communityTag: b.cohort.communityTag,
+      batchName: b.cohort.batch?.name ?? null,
+      finalPaymentDate: lagosDate(b.cohort.paymentDeadline),
     },
-    price: { packagePrice: toMoney(b.packagePriceMinor, b.currency), serviceFee: toMoney(b.serviceFeeMinor, b.currency), total: toMoney(b.totalMinor, b.currency) },
+    price: { packagePrice: money(b.packagePriceMinor), serviceFee: money(b.serviceFeeMinor), total: money(b.totalMinor) },
     refundSchedule: b.refundScheduleSnapshot as unknown as RefundRule[],
     termsVersion: b.termsVersion,
     termsMarkdown: b.termsMarkdownSnapshot ?? b.cohort.package.termsMarkdown,
@@ -440,7 +570,36 @@ export function toView(b: FullBooking): BookingView {
     application: b.application ? { id: b.application.id, status: appStatus!, reviewNote: b.application.status === 'DECLINED' ? b.application.reviewNote : null } : null,
     createdAt: b.createdAt.toISOString(),
     receiptAvailable: b.payments.some((p) => p.status === 'SUCCESS' && !!p.receiptFileKey),
+    plan: {
+      instalments: b.instalments.map((i, n) => ({ id: i.id, number: n + 1, dueDate: lagosDate(i.dueAt), amount: money(i.amountMinor), charge: money(transactionCharge(i.amountMinor)), paidAt: i.paidAt?.toISOString() ?? null, paymentId: i.paymentId })),
+      paid: money(paid),
+      left: money(left),
+      chargeForAll: money(left ? transactionCharge(left) : 0n),
+      carried: money(b.carriedMinor),
+      timeRequest: asked ? { askedAt: asked.createdAt.toISOString(), reason: asked.reason, payBy: lagosDate(asked.payBy), dueDate: lagosDate(asked.dueAt), status: asked.decidedAt ? (asked.approved ? 'APPROVED' : 'DECLINED') : 'PENDING', note: asked.note } : null,
+    },
+    payments: b.payments
+      .filter((p) => p.status === 'SUCCESS')
+      .map((p) => ({ id: p.id, reference: p.providerReference, receiptNumber: p.receiptNumber, receiptReady: !!p.receiptFileKey, amount: money(p.amountMinor), charge: money(p.chargeMinor), paidAt: (p.paidAt ?? p.updatedAt).toISOString() }))
+      .sort((x, y) => y.paidAt.localeCompare(x.paidAt)),
+    fullyPaidAt: b.fullyPaidAt?.toISOString() ?? null,
+    move:
+      choosing || from
+        ? {
+            state: choosing ? 'CHOOSE' : b.moveConfirmedAt || status !== 'PAID' ? 'DONE' : 'CONFIRM',
+            missedDate: b.missedDueAt ? lagosDate(b.missedDueAt) : null,
+            fromTitle: from?.cohort.title ?? b.cohort.title,
+            previousTotal: money(from?.totalMinor ?? b.totalMinor),
+            reason: (choosing ? b.cancelReason : from?.cancelReason) === 'COHORT_CANCELLED' ? 'COHORT_CANCELLED' : b.missedDueAt ? 'MISSED' : 'CHOSEN',
+            chooseBy: choosing && b.choiceDueAt ? lagosDate(b.choiceDueAt) : null,
+          }
+        : null,
+    movedToId: b.transferredToId,
+    visaCost: money(b.visaCostMinor),
+    canMove: canMoveFreely(b, b.cohort.paymentDeadline),
+    traveller: { name: [b.user.firstName, b.user.lastName].filter(Boolean).join(' ') || 'Traveller', mine: b.userId === viewerId, relation: b.relation },
+    keepTogether: b.keepTogether,
     stage: (b.currentStage as Stage | null) ?? null,
-    nextAction: nextActionFor(status, b.holdExpiresAt?.toISOString() ?? null, appStatus, (b.currentStage as Stage | null) ?? null, b.operatorDecision === 'REJECTED'),
+    nextAction: choosing ? 'Choose your next trip.' : nextActionFor(status, b.holdExpiresAt?.toISOString() ?? null, appStatus, (b.currentStage as Stage | null) ?? null, b.operatorDecision === 'REJECTED'),
   };
 }

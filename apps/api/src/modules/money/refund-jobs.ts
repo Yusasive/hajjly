@@ -35,6 +35,9 @@ export class RefundJobs implements OnModuleInit, OnApplicationBootstrap, OnAppli
     this.events.on('refund.approved', async (e) => {
       await this.queue.add('execute', { refundId: e.aggregateId }, { jobId: `refund-${e.eventId}` });
     });
+    this.events.on('booking.move_confirmed', async (e) => {
+      await this.refunds.refundDifference(e.aggregateId);
+    });
     this.events.on('cohort.cancelled', async (e) => {
       const { actorId } = e.payload as { actorId?: string | null };
       await this.refunds.handleCohortCancelled(e.aggregateId, actorId ?? null);

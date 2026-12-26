@@ -4,6 +4,8 @@ export interface ReceiptData {
   receiptNumber: string;
   paidAt: Date;
   travellerName: string;
+  /** Paid by someone else through a link: their receipt says nothing about the rest of the plan. */
+  payerName: string | null;
   bookingReference: string;
   cohortTitle: string;
   departureDate: string;
@@ -12,7 +14,14 @@ export interface ReceiptData {
   operatorLicence: string;
   packagePriceMinor: bigint;
   serviceFeeMinor: bigint;
-  totalMinor: bigint;
+  bookingTotalMinor: bigint;
+  /** This payment, towards the seat. */
+  amountMinor: bigint;
+  /** The payment provider's charge on it. */
+  chargeMinor: bigint;
+  /** Everything paid for the seat so far, and what is left. */
+  paidMinor: bigint;
+  leftMinor: bigint;
   currency: string;
   method: string;
   providerReference: string | null;
@@ -50,16 +59,26 @@ export function renderReceiptPdf(r: ReceiptData): Promise<Buffer> {
 
     row('Receipt number', r.receiptNumber);
     row('Date paid', new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Africa/Lagos' }).format(r.paidAt) + ' (Lagos)');
+    if (r.payerName) row('Paid by', r.payerName);
     row('Traveller', r.travellerName);
     row('Booking reference', r.bookingReference);
     row('Cohort', r.cohortTitle);
     row('Dates', `${r.departureDate} to ${r.returnDate}`);
     row('Operator', `${r.operatorName} (licence ${r.operatorLicence})`);
     doc.moveDown(0.8).strokeColor('#e7dccb').moveTo(56, doc.y).lineTo(540, doc.y).stroke().moveDown(0.8);
-    row('Package price (paid to operator)', amount(r.packagePriceMinor, r.currency));
-    row('Hajjly service fee', amount(r.serviceFeeMinor, r.currency));
-    row('Total paid', amount(r.totalMinor, r.currency), true);
+    row('Seat payment', amount(r.amountMinor, r.currency));
+    row('Transaction charge (kept by the payment provider)', amount(r.chargeMinor, r.currency));
+    row('Interest', amount(0n, r.currency));
+    row('Total for this payment', amount(r.amountMinor + r.chargeMinor, r.currency), true);
     doc.moveDown(0.8).strokeColor('#e7dccb').moveTo(56, doc.y).lineTo(540, doc.y).stroke().moveDown(0.8);
+    if (!r.payerName) {
+      row('Package price (goes to the operator)', amount(r.packagePriceMinor, r.currency));
+      row('Hajjly service fee', amount(r.serviceFeeMinor, r.currency));
+      row('Price of the seat', amount(r.bookingTotalMinor, r.currency));
+      row('Paid so far', amount(r.paidMinor, r.currency));
+      row('Left to pay', amount(r.leftMinor, r.currency));
+      doc.moveDown(0.8).strokeColor('#e7dccb').moveTo(56, doc.y).lineTo(540, doc.y).stroke().moveDown(0.8);
+    }
     row('Payment method', r.method);
     if (r.providerReference) row('Payment reference', r.providerReference);
     row('Terms accepted', `Version ${r.termsVersion}`);
@@ -67,7 +86,7 @@ export function renderReceiptPdf(r: ReceiptData): Promise<Buffer> {
     doc.moveDown(2).fillColor(muted).fontSize(9).font('Helvetica').text(
       'This payment is for one seat in the cohort above. It is not a deposit into any account and earns no return. ' +
         'The package price settles to the licensed operator through Paystack; Hajjly receives only its service fee. ' +
-        'Refunds follow the terms version shown above.',
+        'Refunds follow the terms version shown above and do not include transaction charges.',
       56,
       doc.y,
       { width: 484 },

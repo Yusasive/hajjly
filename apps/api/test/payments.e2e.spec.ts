@@ -118,8 +118,8 @@ describe('Payments (M4)', () => {
     expect((await t.post(`/bookings/${booking.id}/payments`, { email: 'other@example.com' }, { 'idempotency-key': key })).body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
     expect(await prisma.payment.count({ where: { bookingId: booking.id } })).toBe(1);
 
-    // TRD 7.2: total to the operator's subaccount, flat service fee to Hajjly, Hajjly bears Paystack's fee.
-    expect(paystack.txns.get(ref)).toMatchObject({ amount: 425_000_000, subaccount: 'ACCT_payops', transaction_charge: 5_000_000, bearer: 'account', email: 'aisha@example.com', callback_url: `http://localhost:3000/bookings/${booking.id}` });
+    // TRD 7.2: total to the operator's subaccount, flat service fee to Hajjly, Paystack's own charge on top at cost.
+    expect(paystack.txns.get(ref)).toMatchObject({ amount: 425_200_000, subaccount: 'ACCT_payops', transaction_charge: 5_200_000, bearer: 'account', email: 'aisha@example.com', callback_url: `http://localhost:3000/bookings/${booking.id}` });
 
     // Customer pays; Paystack calls the webhook. Bad signatures are rejected; duplicates collapse to one job.
     paystack.pay(ref);
@@ -138,7 +138,7 @@ describe('Payments (M4)', () => {
     expect(paid).toMatchObject({ status: 'PAID', nextAction: 'Seat confirmed. Upload your documents.' });
     expect(await prisma.cohort.findUniqueOrThrow({ where: { id: cohort.id } })).toMatchObject({ seatsTaken: 1, seatsPaid: 1 });
     const payment = await prisma.payment.findFirstOrThrow({ where: { providerReference: ref } });
-    expect(payment).toMatchObject({ status: 'SUCCESS', receiptNumber: expect.stringMatching(/^HJL-RCT-\d{4}-\d{6}$/), operatorShareMinor: 420_000_000n, hajjlyFeeMinor: 5_000_000n });
+    expect(payment).toMatchObject({ status: 'SUCCESS', receiptNumber: expect.stringMatching(/^HJL-RCT-\d{4}-\d{6}$/), amountMinor: 425_000_000n, chargeMinor: 200_000n, operatorShareMinor: 420_000_000n, hajjlyFeeMinor: 5_000_000n });
 
     // Receipt: rendered from the payment.succeeded event, stored, emailed with the PDF attached.
     const event = await prisma.outboxEvent.findFirstOrThrow({ where: { eventType: 'payment.succeeded', aggregateId: payment.id } });

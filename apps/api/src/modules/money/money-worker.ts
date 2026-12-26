@@ -76,6 +76,8 @@ export class MoneyWorker implements OnModuleInit, OnApplicationBootstrap, OnAppl
       if (r.checked) this.logger.log(r, 'Stale payment check');
       const refunds = await this.refunds.checkStaleRefunds();
       if (refunds.checked) this.logger.log(refunds, 'Stale refund check');
+      const unanswered = await this.refunds.refundUnanswered();
+      if (unanswered) this.logger.log({ unanswered }, 'Cancelled trips refunded without a choice');
     } catch (err) {
       this.logger.error({ err: String(err) }, 'Stale payment check failed');
     } finally {

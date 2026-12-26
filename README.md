@@ -46,9 +46,9 @@ Messages locally: SMS and WhatsApp print in the worker terminal (`[dev sms]`, `[
 
 Port clash with another project? Set `HAJJLY_REDIS_PORT` or `HAJJLY_POSTGRES_PORT` before `pnpm db:up` and change `REDIS_URL` / `DATABASE_URL` in `apps/api/.env` to match.
 
-Sign-in & verification codes: email verification and password reset codes land in MailHog at http://localhost:8025. For Google SSO locally, set `GOOGLE_CLIENT_ID` in `apps/api/.env` and `NEXT_PUBLIC_GOOGLE_CLIENT_ID` in `apps/web/.env.local`.
+Sign-in codes: there are no passwords. The six-digit codes land in MailHog at http://localhost:8025. For Google SSO locally, set `GOOGLE_CLIENT_ID` in `apps/api/.env` and `NEXT_PUBLIC_GOOGLE_CLIENT_ID` in `apps/web/.env.local`.
 
-Staff and operators (seeded: `admin@hajjly.local`, `agent@hajjly.local`, `operator@hajjly.local`, password `HajjlyDev123!`) sign in by email and password, then set up an authenticator app on first sign-in. To create the first admin anywhere else: `pnpm --filter @hajjly/api admin:create --email … --first … --last … --password …`.
+Staff and operators (seeded: `admin@hajjly.local`, `agent@hajjly.local`, `operator@hajjly.local`) sign in with an emailed code, then set up an authenticator app on first sign-in. To create the first admin anywhere else: `pnpm --filter @hajjly/api admin:create --email … --first … --last …`.
 
 ## Checks (all run in CI)
 

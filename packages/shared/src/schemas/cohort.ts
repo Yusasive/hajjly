@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { COMMUNITY_TAGS } from '../enums';
 import type { Money } from '../money';
+import { yearMonth, type BatchView } from './batch';
 import { isoDate, isoDateTime, minorAmount, pageQuery, uuid } from './common';
 import type { ChecklistItem, Inclusion, RefundRule } from './package';
 
@@ -22,7 +23,10 @@ const cohortFields = {
   minimumSize: z.number().int().min(1).max(500),
   holdHours: z.number().int().min(1).max(168),
   applicationDeadline: isoDateTime.optional(),
-  paymentDeadline: isoDateTime,
+  /** The batch sets the payment deadline of its cohorts. Null takes the cohort out of its batch. */
+  batchId: uuid.nullable().optional(),
+  /** Only for a cohort outside the batches; ignored otherwise. */
+  paymentDeadline: isoDateTime.optional(),
 };
 
 const creationDefaults = {
@@ -40,7 +44,10 @@ const crossChecks = (v: Partial<{ departureDate: string; returnDate: string; cap
 };
 
 /** Operator proposes a departure for one of its packages (O-03). Creates a DRAFT cohort. */
-export const proposeCohortSchema = z.object({ packageId: uuid, ...cohortFields, ...creationDefaults }).superRefine(crossChecks);
+export const proposeCohortSchema = z.object({ packageId: uuid, ...cohortFields, ...creationDefaults }).superRefine((v, ctx) => {
+  crossChecks(v, ctx);
+  if (!v.batchId && !v.paymentDeadline) ctx.addIssue({ code: 'custom', path: ['paymentDeadline'], message: 'Choose a batch or set a payment deadline.' });
+});
 export type ProposeCohort = z.input<typeof proposeCohortSchema>;
 
 /** Admin creates a cohort directly (A-02). */
@@ -54,6 +61,7 @@ export const updateCohortSchema = z
     packageId: uuid,
     /** WhatsApp group invite link, shown only to paid travellers (T-10). Empty string clears it. */
     groupInviteUrl: z.union([z.url().startsWith('https://'), z.literal('')]),
+    womensInviteUrl: z.union([z.url().startsWith('https://'), z.literal('')]),
   })
   .partial()
   .superRefine(crossChecks);
@@ -62,7 +70,8 @@ export type UpdateCohort = z.input<typeof updateCohortSchema>;
 export const cohortCancelSchema = z.object({ reason: z.string().trim().min(5).max(500) });
 
 export const cohortListQuerySchema = pageQuery.extend({
-  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM.').optional(),
+  month: yearMonth.optional(),
+  batch: uuid.optional(),
   community: z.enum(COMMUNITY_TAGS).optional(),
   minPrice: minorAmount.optional(),
   maxPrice: minorAmount.optional(),
@@ -89,6 +98,8 @@ export interface CohortSummary {
   seatsLeft: number;
   operatorName: string;
   packageName: string;
+  /** Null for a departure outside the yearly batches. */
+  batch: Pick<BatchView, 'id' | 'name'> | null;
   price: PriceBreakdown;
 }
 
@@ -123,6 +134,8 @@ export interface CohortAdminView extends CohortSummary {
   applicationDeadline: string | null;
   paymentDeadline: string;
   hasGroupInvite: boolean;
+  hasWomensInvite: boolean;
+  hasTripInfo: boolean;
   /** Reasons publishing would be refused right now (empty when publishable). */
   publishBlockers: string[];
   createdAt: string;

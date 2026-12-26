@@ -1,26 +1,32 @@
-import { COMMUNITY_TAGS, parseNairaToMinor, type CohortSummary, type Page } from '@hajjly/shared';
+import { COMMUNITY_TAGS, parseNairaToMinor, type BatchView, type CohortSummary, type Page } from '@hajjly/shared';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { PublicPage } from '@/components/brand/public-page';
 import { CohortCard } from '@/components/cohort-card';
-import { COMMUNITY_LABELS } from '@/lib/format';
+import { cohortName, monthName, nextMonths } from '@/lib/format';
 import { serverGet } from '@/lib/server-api';
 
-export const metadata: Metadata = { title: 'Find a cohort' };
+export const metadata: Metadata = { title: 'Find a cohort', description: 'Umrah cohorts leaving from Nigeria. Every price is the full amount: package plus Hajjly service fee.' };
 
-type Search = { month?: string; community?: string; maxPrice?: string; hasSeats?: string; cursor?: string };
+type Search = { batch?: string; month?: string; community?: string; maxPrice?: string; hasSeats?: string; sort?: string; cursor?: string };
 
-function nextMonths(count: number): { value: string; label: string }[] {
-  const now = new Date();
-  return Array.from({ length: count }, (_, i) => {
-    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1));
-    return { value: d.toISOString().slice(0, 7), label: new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(d) };
-  });
+const total = (c: CohortSummary) => Number(c.price.total.amountMinor);
+const SORTS: Record<string, (a: CohortSummary, b: CohortSummary) => number> = {
+  price: (a, b) => total(a) - total(b),
+  seats: (a, b) => b.seatsLeft - a.seatsLeft,
+};
+
+function hrefWith(sp: Search, change: Partial<Search>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries({ ...sp, cursor: undefined, ...change })) if (v) q.set(k, v);
+  return q.size ? `/cohorts?${q}` : '/cohorts';
 }
 
-/** T-03: list with filters for month, community, price and seats. Works without JavaScript (GET form). */
+/** T-03: list with filters for month, community, price and seats. Works without JavaScript (links and a GET form). */
 export default async function CohortsPage({ searchParams }: { searchParams: Promise<Search> }) {
   const sp = await searchParams;
-  const query = new URLSearchParams();
+  const query = new URLSearchParams({ limit: '50' });
+  if (sp.batch) query.set('batch', sp.batch);
   if (sp.month) query.set('month', sp.month);
   if (sp.community) query.set('community', sp.community);
   const maxMinor = sp.maxPrice ? parseNairaToMinor(sp.maxPrice) : null;
@@ -28,55 +34,113 @@ export default async function CohortsPage({ searchParams }: { searchParams: Prom
   if (sp.hasSeats === 'true') query.set('hasSeats', 'true');
   if (sp.cursor) query.set('cursor', sp.cursor);
 
-  const page = await serverGet<Page<CohortSummary>>(`/cohorts?${query.toString()}`, 30);
-  const nextQuery = new URLSearchParams({ ...sp, cursor: page?.nextCursor ?? '' } as Record<string, string>);
+  const [page, batches] = await Promise.all([serverGet<Page<CohortSummary>>(`/cohorts?${query.toString()}`, 30), serverGet<BatchView[]>('/batches')]);
+  const items = page?.items ?? [];
+  // The API lists soonest first. Other orders are only honest when every match is on this page.
+  const sortable = !!page && !page.nextCursor && !sp.cursor;
+  const order = sortable && sp.sort ? SORTS[sp.sort] : undefined;
+  const list = order ? [...items].sort(order) : items;
 
   return (
-    <div className="mx-auto max-w-5xl px-5 py-10">
-      <h1 className="text-3xl font-semibold sm:text-4xl">Find your cohort</h1>
-      <p className="mt-2 text-ink/70">Every price below is the full amount: package plus Hajjly service fee.</p>
-
-      <form method="get" className="mt-8 grid gap-3 rounded-2xl bg-sand-100 p-4 sm:grid-cols-5 sm:items-end">
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          Month
-          <select name="month" defaultValue={sp.month ?? ''} className="min-h-11 rounded-lg border border-ink/20 bg-white px-3">
-            <option value="">Any month</option>
-            {nextMonths(12).map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          Community
-          <select name="community" defaultValue={sp.community ?? ''} className="min-h-11 rounded-lg border border-ink/20 bg-white px-3">
-            <option value="">Any community</option>
-            {COMMUNITY_TAGS.map((t) => <option key={t} value={t}>{COMMUNITY_LABELS[t]}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1 text-sm font-medium">
-          Max price (₦)
-          <input name="maxPrice" inputMode="numeric" placeholder="e.g. 5,000,000" defaultValue={sp.maxPrice ?? ''} className="min-h-11 rounded-lg border border-ink/20 bg-white px-3" />
-        </label>
-        <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
-          <input type="checkbox" name="hasSeats" value="true" defaultChecked={sp.hasSeats === 'true'} className="size-5 accent-pine" />
-          Seats available
-        </label>
-        <button className="min-h-11 rounded-lg bg-pine px-4 font-medium text-sand-50 hover:bg-pine-700">Show cohorts</button>
-      </form>
-
-      {page === null ? (
-        <p role="alert" className="mt-10 rounded-xl bg-clay/10 p-4 text-clay">We could not load cohorts right now. Please try again shortly.</p>
-      ) : page.items.length === 0 ? (
-        <p className="mt-10 rounded-xl bg-white p-6 text-ink/70">No cohorts match these filters yet. Try another month or community.</p>
-      ) : (
-        <div className="mt-8 grid gap-5 sm:grid-cols-2">
-          {page.items.map((c) => <CohortCard key={c.id} cohort={c} />)}
+    <PublicPage>
+      <section className="hb-harbour">
+        <div className="hb-in hb-stack gap-[22px] py-20">
+          <h1 className="hb-h1 max-w-[900px]">Find your people, then your dates</h1>
+          <p className="hb-lede">Every cohort is one group, on one departure, with a set number of seats.</p>
         </div>
-      )}
+      </section>
 
-      {page?.nextCursor && (
-        <div className="mt-8 text-center">
-          <Link href={`/cohorts?${nextQuery.toString()}`} className="font-medium text-pine underline underline-offset-4">More cohorts</Link>
+      <section className="hb-mist">
+        <div className="hb-in hb-stack gap-8 pb-[clamp(64px,7.2vw,104px)] pt-10">
+          <nav aria-label="Community" className="flex flex-wrap gap-2.5">
+            {[undefined, ...COMMUNITY_TAGS].map((tag) => (
+              <Link key={tag ?? 'all'} href={hrefWith(sp, { community: tag })} scroll={false} aria-current={(sp.community || undefined) === tag ? 'true' : undefined} className="hb-chip">
+                {tag ? cohortName(tag) : 'All'}
+              </Link>
+            ))}
+          </nav>
+
+          <form method="get" className="flex flex-wrap items-center gap-x-5 gap-y-4 font-medium">
+            {sp.community && <input type="hidden" name="community" value={sp.community} />}
+            {!!batches?.length && (
+              <label className="flex items-center gap-3">
+                Batch
+                <select name="batch" defaultValue={sp.batch ?? ''} className="hb-input hb-input-sm">
+                  <option value="">Any</option>
+                  {batches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}, {monthName(b.month)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="flex items-center gap-3">
+              Month
+              <select name="month" defaultValue={sp.month ?? ''} className="hb-input hb-input-sm">
+                <option value="">Any</option>
+                {nextMonths(12).map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {sortable && (
+              <label className="flex items-center gap-3">
+                Sort by
+                <select name="sort" defaultValue={sp.sort ?? ''} className="hb-input hb-input-sm">
+                  <option value="">Soonest</option>
+                  <option value="price">Lowest price</option>
+                  <option value="seats">Most seats left</option>
+                </select>
+              </label>
+            )}
+            <label className="flex items-center gap-3">
+              Up to ₦
+              <input name="maxPrice" inputMode="numeric" placeholder="5,000,000" defaultValue={sp.maxPrice ?? ''} className="hb-input hb-input-sm max-w-40" />
+            </label>
+            <label className="flex min-h-12 items-center gap-3">
+              <input type="checkbox" name="hasSeats" value="true" defaultChecked={sp.hasSeats === 'true'} className="size-5 accent-pine" />
+              Seats available
+            </label>
+            <button className="hb-btn">Show cohorts</button>
+          </form>
+
+          {page === null ? (
+            <p role="alert" className="hb-panel">
+              We couldn’t load cohorts right now. Please try again shortly.
+            </p>
+          ) : list.length === 0 ? (
+            <div className="hb-panel hb-stack items-start gap-2">
+              <p>No cohorts match yet. Try another month or community.</p>
+              <Link href="/cohorts" className="hb-link">
+                See every cohort
+              </Link>
+            </div>
+          ) : (
+            <>
+              <p className="font-medium">
+                {list.length} {list.length === 1 ? 'cohort' : 'cohorts'}
+                {page.nextCursor || sp.cursor ? ' on this page' : ''}
+              </p>
+              <div className="hb-cards">
+                {list.map((c) => (
+                  <CohortCard key={c.id} cohort={c} />
+                ))}
+              </div>
+            </>
+          )}
+
+          {page?.nextCursor && (
+            <div className="text-center">
+              <Link href={hrefWith(sp, { cursor: page.nextCursor })} className="hb-link">
+                More cohorts
+              </Link>
+            </div>
+          )}
         </div>
-      )}
-    </div>
+      </section>
+    </PublicPage>
   );
 }

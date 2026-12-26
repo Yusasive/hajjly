@@ -1,8 +1,10 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { renderTemplate, SAMPLE_VARIABLES, templateDefinition, TEMPLATES, unknownVariables, type Channel, type TemplateDefinition, type TemplatePreview, type TemplateView } from '@hajjly/shared';
 import { AuditService } from '../../platform/audit/audit.service';
+import { APP_CONFIG, AppConfig } from '../../platform/config/config';
 import { ApiError } from '../../platform/http/api-error';
 import { PrismaService } from '../../platform/prisma/prisma.service';
+import { notificationEmail } from './notification-email';
 
 export interface EffectiveTemplate {
   def: TemplateDefinition;
@@ -21,6 +23,7 @@ export class TemplatesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
   async effective(key: string, channel: Channel): Promise<EffectiveTemplate | null> {
@@ -75,7 +78,9 @@ export class TemplatesService {
     const def = this.assertKnown(key, channel);
     if (input) this.assertVariables(def, channel, input);
     const t = input ? { subject: input.subject ?? null, body: input.body } : await this.effective(key, channel);
-    return { subject: t!.subject ? renderTemplate(t!.subject, SAMPLE_VARIABLES) : null, body: renderTemplate(t!.body, SAMPLE_VARIABLES) };
+    const subject = t!.subject ? renderTemplate(t!.subject, SAMPLE_VARIABLES) : null;
+    const body = renderTemplate(t!.body, SAMPLE_VARIABLES);
+    return { subject, body, ...(channel === 'EMAIL' ? { html: notificationEmail(key, subject ?? '', body, SAMPLE_VARIABLES, this.config.WEB_ORIGIN) } : {}) };
   }
 
   private assertKnown(key: string, channel: Channel): TemplateDefinition {

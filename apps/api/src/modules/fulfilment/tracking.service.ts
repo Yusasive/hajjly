@@ -23,7 +23,7 @@ const personOf = (b: BookingFileContext): Person => ({
   id: b.userId,
   name: [b.user.firstName, b.user.lastName].filter(Boolean).join(' ') || '(no name yet)',
   email: b.user.email,
-  phone: b.user.phone,
+  phone: b.user.phone ?? b.user.whatsapp,
 });
 
 const decisionOf = (b: BookingFileContext) => (b.operatorDecision as 'CONFIRMED' | 'REJECTED' | null) ?? null;
@@ -106,12 +106,17 @@ export class TrackingService {
       assignedAgent: b.assignedAgentId ? { id: b.assignedAgentId, name: names.get(b.assignedAgentId) ?? 'Unknown' } : null,
       nextStages: b.status === 'PAID' && !rejected ? nextStagesFor(user.role, stage).filter((s) => s !== 'SENT_TO_OPERATOR' || t.allApproved) : [],
       readyForOperator: t.allApproved,
+      visaCostMinor: b.visaCostMinor.toString(),
+      managedBy: b.managerId ? ((await this.names([b.managerId])).get(b.managerId) ?? 'Unknown') : null,
     };
   }
 
-  async setStage(user: AuthUser, bookingId: string, stage: Stage, note?: string): Promise<BookingFileView> {
+  async setStage(user: AuthUser, bookingId: string, stage: Stage, note?: string, visaCostMinor?: string): Promise<BookingFileView> {
     await this.visibleBooking(user, bookingId);
-    await this.prisma.$transaction((tx) => this.stages.transition(tx, bookingId, stage, { kind: 'USER', id: user.id, role: user.role }, note));
+    await this.prisma.$transaction(async (tx) => {
+      await this.stages.transition(tx, bookingId, stage, { kind: 'USER', id: user.id, role: user.role }, note);
+      if (visaCostMinor !== undefined && (stage === 'VISA_PROCESSING' || stage === 'VISA_REFUSED')) await this.bookings.recordVisaCost(tx, bookingId, BigInt(visaCostMinor));
+    });
     return this.file(user, bookingId);
   }
 

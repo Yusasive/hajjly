@@ -21,8 +21,17 @@ const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   transpilePackages: ['@hajjly/ui'],
+  // Pages folded into the rebranded public site.
+  async redirects() {
+    return [
+      { source: '/faq', destination: '/help', permanent: false },
+      { source: '/why-hajjly', destination: '/how-it-works', permanent: false },
+    ];
+  },
   async headers() {
     return [
+      // Mail apps load these fonts from another origin.
+      { source: '/brand/email/:path*', headers: [{ key: 'Access-Control-Allow-Origin', value: '*' }] },
       {
         source: '/:path*',
         headers: [

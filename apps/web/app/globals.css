@@ -1,9 +1,11 @@
 @import 'tailwindcss';
 @import './portal.css';
 @import './operator.css';
+@import './brand.css';
+@import './motion.css';
 @source '../../../packages/ui/src';
 
-/* Calm, editorial, trustworthy palette aligned with Hajjly_Landing_Page.html. */
+/* Portal palette. The public site overrides these tokens inside .hb (brand.css). */
 @theme {
   --color-ink: #163b31;
   --color-pine: #18483a;
@@ -32,62 +34,4 @@ h1,
 h2,
 h3 {
   @apply font-serif tracking-tight;
-}
-
-/* Geometric Hajjly arch mark used in header, tracker, and footer */
-.hj-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 30px;
-  line-height: 1;
-  font-weight: 700;
-  letter-spacing: -1.8px;
-  color: #113629;
-  white-space: nowrap;
-}
-
-.hj-brand-dot {
-  color: #a48b5a;
-}
-
-.hj-brand-mark {
-  display: inline-block;
-  width: 28px;
-  height: 33px;
-  position: relative;
-  border: 2.5px solid currentColor;
-  border-radius: 16px 16px 4px 4px;
-  color: #18483a;
-}
-
-.hj-brand-mark::before {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 5px;
-  height: 10px;
-  width: 10px;
-  border: 2px solid #b69559;
-  border-radius: 50%;
-  transform: translateX(-50%);
-}
-
-.hj-brand-mark::after {
-  content: '';
-  position: absolute;
-  left: 5px;
-  right: 5px;
-  bottom: 5px;
-  height: 7px;
-  border-top: 2px solid currentColor;
-  border-radius: 7px 7px 0 0;
-}
-
-.hj-brand-mark span {
-  position: absolute;
-  inset: auto 8px 0;
-  height: 4px;
-  background: currentColor;
-  border-radius: 2px;
 }

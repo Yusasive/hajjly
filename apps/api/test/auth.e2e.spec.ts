@@ -5,7 +5,7 @@ import request from 'supertest';
 import { PrismaService } from '../src/platform/prisma/prisma.service';
 import { Client, cookieFrom, createTestApp, FakeGoogleAuth, FakeOutbox, uniqueEmail } from './helpers';
 
-describe('Auth and identity (Email+Password & Google SSO)', () => {
+describe('Auth and identity (email code & Google SSO)', () => {
   let app: INestApplication;
   let messages: FakeOutbox;
   let redis: Redis;
@@ -24,7 +24,7 @@ describe('Auth and identity (Email+Password & Google SSO)', () => {
   });
 
   it('rejects state-changing requests without a CSRF token', async () => {
-    const res = await request(app.getHttpServer()).post('/api/v1/auth/login').send({ email: uniqueEmail('csrf'), password: 'Password1' });
+    const res = await request(app.getHttpServer()).post('/api/v1/auth/code/request').send({ email: uniqueEmail('csrf') });
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('CSRF_FAILED');
   });
@@ -35,37 +35,28 @@ describe('Auth and identity (Email+Password & Google SSO)', () => {
     expect(me.status).toBe(401);
     expect(me.body).toEqual({ error: { code: 'UNAUTHENTICATED', message: expect.any(String), details: {} } });
 
-    const bad = await client.post('/auth/register', { email: 'not-an-email', password: 'short' });
+    const bad = await client.post('/auth/code/verify', { email: 'not-an-email', code: '12' });
     expect(bad.status).toBe(400);
     expect(bad.body.error.code).toBe('VALIDATION_FAILED');
     expect(bad.body.error.details.fields.email).toBeDefined();
-    expect(bad.body.error.details.fields.password).toBeDefined();
+    expect(bad.body.error.details.fields.code).toBeDefined();
   });
 
-  it('signs up a traveller with email+password, verifies email, onboards them and records consent', async () => {
+  it('signs up a traveller with an emailed code, onboards them and records consent', async () => {
     const client = await new Client(app).init();
     const email = uniqueEmail('aisha');
 
-    const reg = await client.post('/auth/register', { email: email.toUpperCase(), password: 'Password1!', firstName: 'Aisha', lastName: 'Bello' });
-    expect(reg.status).toBe(201);
-    expect(reg.body).toMatchObject({ email, verificationRequired: true, resendAfterSeconds: 60, expiresInSeconds: 600 });
+    const sent = await client.post('/auth/code/request', { email: email.toUpperCase() });
+    expect(sent.status).toBe(202);
+    expect(sent.body).toEqual({ resendAfterSeconds: 60, expiresInSeconds: 600 });
+    expect(await prisma.user.count({ where: { email } })).toBe(0); // no account until the code is verified
 
-    // Login before email verification is blocked.
-    const unverifiedLogin = await client.post('/auth/login', { email, password: 'Password1!' });
-    expect(unverifiedLogin.status).toBe(403);
-    expect(unverifiedLogin.body.error.code).toBe('EMAIL_NOT_VERIFIED');
-
-    const verified = await client.post('/auth/verify-email', { email, code: messages.lastCodeFor(email) });
+    const verified = await client.post('/auth/code/verify', { email, code: messages.lastCodeFor(email) });
     expect(verified.status).toBe(200);
     expect(verified.body.needsOnboarding).toBe(true);
     expect(verified.body.user).toMatchObject({ email, emailVerified: true, role: 'TRAVELLER' });
     expect(cookieFrom(verified, 'hj_at')).toBeDefined();
     expect(cookieFrom(verified, 'hj_rt')).toBeDefined();
-
-    // Duplicate registration of verified email is rejected.
-    const dup = await client.post('/auth/register', { email, password: 'AnotherPassword1!' });
-    expect(dup.status).toBe(409);
-    expect(dup.body.error.code).toBe('EMAIL_ALREADY_REGISTERED');
 
     const profile = await client.patch('/me', { firstName: 'Aisha', lastName: 'Bello', profession: 'Product designer', city: 'Lagos', communityTags: ['TECH'] });
     expect(profile.status).toBe(200);
@@ -90,43 +81,47 @@ describe('Auth and identity (Email+Password & Google SSO)', () => {
     expect(events).toEqual(['user.registered', 'user.onboarded']);
   });
 
-  it('logs in with email and password, and rejects wrong credentials', async () => {
+  it('signs a returning traveller into the same account, and answers a code request the same way for new and known emails', async () => {
     const client = await new Client(app).init();
-    const email = uniqueEmail('login');
-    await client.signIn(messages, email, 'CorrectPass1!');
+    const email = uniqueEmail('returning');
+    const first = await client.signIn(messages, email);
     await client.post('/auth/logout');
+    await redis.del(`ecode:cooldown:SIGN_IN:${email}`);
 
-    const wrong = await client.post('/auth/login', { email, password: 'WrongPassword1!' });
-    expect(wrong.status).toBe(401);
-    expect(wrong.body.error.code).toBe('INVALID_CREDENTIALS');
+    const known = await client.post('/auth/code/request', { email });
+    const unknown = await client.post('/auth/code/request', { email: uniqueEmail('stranger') });
+    expect([known.status, known.body]).toEqual([unknown.status, unknown.body]);
 
-    const ok = await client.post('/auth/login', { email, password: 'CorrectPass1!' });
-    expect(ok.status).toBe(200);
-    expect(ok.body).toMatchObject({ kind: 'SESSION', user: { email, emailVerified: true } });
+    const second = await client.post('/auth/code/verify', { email, code: messages.lastCodeFor(email) });
+    expect(second.status).toBe(200);
+    expect(second.body).toMatchObject({ kind: 'SESSION', user: { id: first.body.user.id, email } });
+    expect(await prisma.outboxEvent.count({ where: { aggregateId: first.body.user.id, eventType: 'user.registered' } })).toBe(1);
   });
 
-  it('supports forgot password and reset password, revoking active sessions', async () => {
+  it('a code only works for the email it was sent to', async () => {
     const client = await new Client(app).init();
-    const email = uniqueEmail('reset');
-    const session = await client.signIn(messages, email, 'OldPassword1!');
-    const oldAccess = cookieFrom(session, 'hj_at')!;
+    const [mine, theirs] = [uniqueEmail('mine'), uniqueEmail('theirs')];
+    await client.post('/auth/code/request', { email: mine });
+    const res = await client.post('/auth/code/verify', { email: theirs, code: messages.lastCodeFor(mine) });
+    expect(res.status).toBe(400);
+    expect(cookieFrom(res, 'hj_at')).toBeUndefined();
+  });
 
-    const forgot = await client.post('/auth/password/forgot', { email });
-    expect(forgot.status).toBe(202);
-    const resetCode = messages.lastCodeFor(email);
+  it('refuses a suspended account even with the right code', async () => {
+    const client = await new Client(app).init();
+    const email = uniqueEmail('suspended');
+    await prisma.user.create({ data: { email, status: 'SUSPENDED' } });
+    const res = await client.signIn(messages, email);
+    expect(res.status).toBe(403);
+    expect(cookieFrom(res, 'hj_at')).toBeUndefined();
+    expect((await prisma.user.findUniqueOrThrow({ where: { email } })).emailVerified).toBe(false);
+  });
 
-    const reset = await client.post('/auth/password/reset', { email, code: resetCode, newPassword: 'NewPassword2!' });
-    expect(reset.status).toBe(204);
-
-    // Old session is revoked after password reset.
-    const staleMe = await request(app.getHttpServer()).get('/api/v1/me').set('Cookie', `hj_at=${oldAccess}`);
-    expect(staleMe.status).toBe(401);
-
-    // Old password fails; new password succeeds.
-    expect((await client.post('/auth/login', { email, password: 'OldPassword1!' })).status).toBe(401);
-    const relogin = await client.post('/auth/login', { email, password: 'NewPassword2!' });
-    expect(relogin.status).toBe(200);
-    expect(relogin.body.kind).toBe('SESSION');
+  it('has no password routes', async () => {
+    const client = await new Client(app).init();
+    for (const path of ['/auth/register', '/auth/login', '/auth/verify-email', '/auth/password/forgot', '/auth/password/reset', '/me/password']) {
+      expect([path, (await client.post(path, {})).status]).toEqual([path, 404]);
+    }
   });
 
   it('signs up and signs in travellers with Google SSO, and blocks staff from Google SSO', async () => {
@@ -164,30 +159,30 @@ describe('Auth and identity (Email+Password & Google SSO)', () => {
   it('enforces verification code limits: 60-second resend, 5 attempts, single use, 10-minute expiry', async () => {
     const client = await new Client(app).init();
     const email = uniqueEmail('limits');
-    await client.post('/auth/register', { email, password: 'Password1!' });
+    await client.post('/auth/code/request', { email });
 
-    const again = await client.post('/auth/verify-email/resend', { email });
+    const again = await client.post('/auth/code/request', { email });
     expect(again.status).toBe(429);
     expect(again.body.error.code).toBe('OTP_RESEND_TOO_SOON');
 
-    expect(await redis.ttl(`ecode:code:VERIFY_EMAIL:${email}`)).toBeGreaterThan(590);
+    expect(await redis.ttl(`ecode:code:SIGN_IN:${email}`)).toBeGreaterThan(590);
 
     const code = messages.lastCodeFor(email);
     const wrong = code === '000000' ? '111111' : '000000';
     for (let i = 1; i <= 5; i++) {
-      const res = await client.post('/auth/verify-email', { email, code: wrong });
+      const res = await client.post('/auth/code/verify', { email, code: wrong });
       expect(res.body.error.code).toBe('OTP_INVALID');
       expect(res.body.error.details.attemptsRemaining).toBe(5 - i);
     }
-    const locked = await client.post('/auth/verify-email', { email, code });
+    const locked = await client.post('/auth/code/verify', { email, code });
     expect(locked.body.error.code).toBe('OTP_EXPIRED');
 
     // A fresh code works once only.
-    await redis.del(`ecode:cooldown:VERIFY_EMAIL:${email}`);
-    await client.post('/auth/verify-email/resend', { email });
+    await redis.del(`ecode:cooldown:SIGN_IN:${email}`);
+    await client.post('/auth/code/request', { email });
     const fresh = messages.lastCodeFor(email);
-    expect((await client.post('/auth/verify-email', { email, code: fresh })).status).toBe(200);
-    expect((await client.post('/auth/verify-email', { email, code: fresh })).body.error.code).toBe('OTP_EXPIRED');
+    expect((await client.post('/auth/code/verify', { email, code: fresh })).status).toBe(200);
+    expect((await client.post('/auth/code/verify', { email, code: fresh })).body.error.code).toBe('OTP_EXPIRED');
   });
 
   it('revokes the whole token family when a rotated refresh token is reused', async () => {
@@ -237,30 +232,15 @@ describe('Auth and identity (Email+Password & Google SSO)', () => {
     expect(bearer.status).toBe(200);
   });
 
-  it('locks login for 15 minutes after 5 failed password attempts', async () => {
-    const client = await new Client(app).init();
-    const email = uniqueEmail('lockout');
-    await client.signIn(messages, email, 'StrongPass1!');
-    await client.post('/auth/logout');
-
-    for (let i = 0; i < 5; i++) {
-      const fail = await client.post('/auth/login', { email, password: 'WrongPassword1!' });
-      expect(fail.status).toBe(401);
-    }
-
-    const locked = await client.post('/auth/login', { email, password: 'StrongPass1!' });
-    expect(locked.status).toBe(429);
-    expect(locked.body.error.code).toBe('ACCOUNT_LOCKED');
-  });
-
-  it('changes password, lists active sessions, revokes other devices, and exports NDPA data', async () => {
+  it('lists active sessions, revokes other devices, and exports NDPA data', async () => {
     const email = uniqueEmail('sec');
     const device1 = await new Client(app).init();
-    const s1 = await device1.signIn(messages, email, 'InitialPass1!');
+    const s1 = await device1.signIn(messages, email);
     const device1Access = cookieFrom(s1, 'hj_at')!;
 
     const device2 = await new Client(app).init();
-    await device2.post('/auth/login', { email, password: 'InitialPass1!' });
+    await redis.del(`ecode:cooldown:SIGN_IN:${email}`);
+    await device2.signIn(messages, email);
 
     // Both sessions appear in /me/sessions
     const list1 = await device2.get('/me/sessions');
@@ -268,9 +248,9 @@ describe('Auth and identity (Email+Password & Google SSO)', () => {
     expect(list1.body.length).toBe(2);
     expect(list1.body.some((x: { current: boolean }) => x.current)).toBe(true);
 
-    // Changing password from device2 keeps device2 alive and revokes device1
-    const changed = await device2.post('/me/password', { currentPassword: 'InitialPass1!', newPassword: 'UpdatedPass2!' });
-    expect(changed.status).toBe(204);
+    // Signing out other devices keeps device2 alive and revokes device1
+    const revoked = await device2.post('/me/sessions/revoke-all');
+    expect(revoked.status).toBe(204);
     expect((await device2.get('/me')).status).toBe(200);
     expect((await request(app.getHttpServer()).get('/api/v1/me').set('Cookie', `hj_at=${device1Access}`)).status).toBe(401);
 

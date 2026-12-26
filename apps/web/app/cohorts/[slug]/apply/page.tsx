@@ -44,25 +44,27 @@ export default function ApplyPage() {
     }
   });
 
-  if (!cohort.data || !me.data) return <div className="mx-auto max-w-xl px-5 py-12" aria-busy>Loading…</div>;
+  if (!cohort.data || !me.data) return <div className="hb"><div className="mx-auto max-w-xl px-5 py-12" aria-busy>Loading…</div></div>;
 
   return (
-    <div className="mx-auto max-w-xl px-5 py-12">
-      <Card>
-        <form onSubmit={submit} noValidate className="flex flex-col gap-5">
-          <div>
-            <p className="text-sm font-medium uppercase tracking-widest text-gold">{communityLabel(cohort.data.communityTag)} cohort</p>
-            <h1 className="mt-1 text-3xl font-semibold">Apply to {cohort.data.title}</h1>
-            <p className="mt-2 text-ink/70">A few questions so the group stays relevant. Hajjly reviews every application, usually within two working days. You pay nothing until a seat is held for you.</p>
-          </div>
-          <Field label="Profession" error={form.formState.errors.profession?.message} {...form.register('profession', { required: 'Tell us what you do.' })} />
-          <Field label="Where you work or study (optional)" {...form.register('organisation')} />
-          <TextArea label="Why this cohort?" rows={5} error={form.formState.errors.motivation?.message} {...form.register('motivation', { required: 'Tell us a little about why.', minLength: { value: 20, message: 'Tell us a little more (at least 20 characters).' } })} />
-          <Field label="LinkedIn profile (optional)" type="url" placeholder="https://www.linkedin.com/in/…" error={form.formState.errors.linkedInUrl?.message} {...form.register('linkedInUrl')} />
-          {error && <Notice tone="error">{error}</Notice>}
-          <Button type="submit" block loading={form.formState.isSubmitting}>Send application</Button>
-        </form>
-      </Card>
+    <div className="hb">
+      <div className="mx-auto max-w-xl px-5 py-12">
+        <Card>
+          <form onSubmit={submit} noValidate className="flex flex-col gap-5">
+            <div>
+              <p className="text-sm font-medium uppercase tracking-widest text-gold">{communityLabel(cohort.data.communityTag)} cohort</p>
+              <h1 className="mt-1 text-3xl font-semibold">Apply to {cohort.data.title}</h1>
+              <p className="mt-2 text-ink/70">A few questions so the group stays relevant. Hajjly reviews every application, usually within two working days. You pay nothing until a seat is held for you.</p>
+            </div>
+            <Field label="Profession" error={form.formState.errors.profession?.message} {...form.register('profession', { required: 'Tell us what you do.' })} />
+            <Field label="Where you work or study (optional)" {...form.register('organisation')} />
+            <TextArea label="Why this cohort?" rows={5} error={form.formState.errors.motivation?.message} {...form.register('motivation', { required: 'Tell us a little about why.', minLength: { value: 20, message: 'Tell us a little more (at least 20 characters).' } })} />
+            <Field label="LinkedIn profile (optional)" type="url" placeholder="https://www.linkedin.com/in/…" error={form.formState.errors.linkedInUrl?.message} {...form.register('linkedInUrl')} />
+            {error && <Notice tone="error">{error}</Notice>}
+            <Button type="submit" block loading={form.formState.isSubmitting}>Send application</Button>
+          </form>
+        </Card>
+      </div>
     </div>
   );
 }

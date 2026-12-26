@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
-import { BrandWordmark } from '@/components/site-header';
+import { LogoLink } from '@/components/brand/logo';
 import { api } from '@/lib/api';
 import { meQueryKey, useMe } from '@/lib/session';
 
@@ -107,11 +107,11 @@ export default function OperatorLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="op">
-      {menuOpen && <div className="op-shade" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+      <div className={`op-shade${menuOpen ? ' op-open' : ''}`} onClick={() => setMenuOpen(false)} aria-hidden="true" />
 
       <aside className={`op-side${menuOpen ? ' op-open' : ''}`}>
         <div className="op-side-brand">
-          <BrandWordmark href="/" />
+          <LogoLink width={128} />
         </div>
 
         <nav aria-label="Operator">

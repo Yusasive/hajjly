@@ -4,9 +4,9 @@
  * confirmed yet (PRD open questions 2, 4 and 7).
  *   node dist/cli/seed-dev.js
  */
-import { PrismaClient } from '@prisma/client';
-import { DEFAULT_REFUND_SCHEDULE, STANDARD_UMRAH_CHECKLIST } from '@hajjly/shared';
-import { hashPassword } from '../modules/identity';
+import { Prisma, PrismaClient } from '@prisma/client';
+import { sampleTripInfo } from './sample-trip';
+import { DEFAULT_REFUND_SCHEDULE, STANDARD_UMRAH_CHECKLIST, tripInfoSchema } from '@hajjly/shared';
 
 const env = process.env.NODE_ENV ?? 'development';
 if (env === 'staging' || env === 'production') {
@@ -20,8 +20,23 @@ const dateOnly = (d: Date) => new Date(`${d.toISOString().slice(0, 10)}T00:00:00
 async function main(): Promise<void> {
   const prisma = new PrismaClient();
   try {
+    // The three batches in the design. Run again after an upgrade: existing data is left alone.
+    if (!(await prisma.batch.count())) {
+      const batch = (name: string, month: string, last: string) => ({ name, month, finalPaymentAt: new Date(`${last}T23:59:00+01:00`) });
+      await prisma.batch.createMany({ data: [batch('Batch 1', '2027-08', '2027-06-14'), batch('Batch 2', '2027-10', '2027-08-09'), batch('Batch 3', '2027-12', '2027-10-11')] });
+      console.log('Seeded 3 batches.');
+    }
+
+    // Trip details for SAMPLE cohorts that have none. Real cohorts are left for an admin to fill in.
+    const fillTrips = async () => {
+      const bare = await prisma.cohort.findMany({ where: { tripInfo: { equals: Prisma.DbNull }, package: { operator: { name: { startsWith: 'SAMPLE' } } } } });
+      for (const c of bare) await prisma.cohort.update({ where: { id: c.id }, data: { tripInfo: tripInfoSchema.parse(sampleTripInfo(Math.round((c.returnDate.getTime() - c.departureDate.getTime()) / 86_400_000))) } });
+      if (bare.length) console.log(`Seeded trip details for ${bare.length} cohorts.`);
+    };
+
     if (await prisma.operator.findFirst({ where: { name: { startsWith: 'SAMPLE' } } })) {
-      console.log('Sample data already present. Nothing to do.');
+      await fillTrips();
+      console.log('Sample data already present.');
       return;
     }
 
@@ -29,10 +44,9 @@ async function main(): Promise<void> {
       data: { name: 'SAMPLE Travels Ltd', licenceNumber: 'SAMPLE-LIC-0001', licenceExpiresAt: days(720), contactEmail: 'ops@sample-travels.example', contactPhone: '+2348000000000', paystackSubaccount: 'ACCT_sample', status: 'ACTIVE' },
     });
 
-    const devPasswordHash = await hashPassword('HajjlyDev123!');
-    await prisma.user.upsert({ where: { email: 'admin@hajjly.local' }, update: {}, create: { email: 'admin@hajjly.local', passwordHash: devPasswordHash, emailVerified: true, role: 'ADMIN', firstName: 'Sample', lastName: 'Admin', onboardedAt: new Date() } });
-    await prisma.user.upsert({ where: { email: 'agent@hajjly.local' }, update: {}, create: { email: 'agent@hajjly.local', passwordHash: devPasswordHash, emailVerified: true, role: 'AGENT', firstName: 'Sample', lastName: 'Agent', onboardedAt: new Date() } });
-    await prisma.user.upsert({ where: { email: 'operator@hajjly.local' }, update: {}, create: { email: 'operator@hajjly.local', passwordHash: devPasswordHash, emailVerified: true, role: 'OPERATOR', operatorId: operator.id, firstName: 'Sample', lastName: 'Operator', onboardedAt: new Date() } });
+    await prisma.user.upsert({ where: { email: 'admin@hajjly.local' }, update: {}, create: { email: 'admin@hajjly.local', emailVerified: true, role: 'ADMIN', firstName: 'Sample', lastName: 'Admin', onboardedAt: new Date() } });
+    await prisma.user.upsert({ where: { email: 'agent@hajjly.local' }, update: {}, create: { email: 'agent@hajjly.local', emailVerified: true, role: 'AGENT', firstName: 'Sample', lastName: 'Agent', onboardedAt: new Date() } });
+    await prisma.user.upsert({ where: { email: 'operator@hajjly.local' }, update: {}, create: { email: 'operator@hajjly.local', emailVerified: true, role: 'OPERATOR', operatorId: operator.id, firstName: 'Sample', lastName: 'Operator', onboardedAt: new Date() } });
 
     const terms = [
       '## What you are booking',
@@ -90,6 +104,7 @@ async function main(): Promise<void> {
       data: { packageId: standard.id, title: 'SAMPLE Students Umrah (draft)', slug: 'sample-students-draft', communityTag: 'STUDENTS', departureDate: dateOnly(days(180)), returnDate: dateOnly(days(190)), capacity: 20, minimumSize: 10, paymentDeadline: days(140) },
     });
 
+    await fillTrips();
     console.log('Seeded SAMPLE operator, package, 3 open cohorts and 1 draft.');
     console.log('Staff sign-in (email code via MailHog, then set up an authenticator): admin@hajjly.local, agent@hajjly.local, operator@hajjly.local');
   } finally {

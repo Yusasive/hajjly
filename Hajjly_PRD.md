@@ -50,7 +50,7 @@ One product where a traveller can find a cohort of peers, see the full price and
 - No savings accounts, savings goals or saved balances.
 - No wallet, stored value, top-ups or peer-to-peer transfers.
 - No interest, profit or return of any kind on user money.
-- No lending, instalment financing or "pay later" offered by Hajjly.
+- No lending, interest or "pay later" offered by Hajjly. Instalments (P-08) are staged payments for one booked seat, finished before travel; Hajjly lends nothing.
 - No late-payment penalties that benefit Hajjly.
 - No direct visa platform integration in the MVP.
 
@@ -155,9 +155,14 @@ Priority: **P0** = needed for MVP, **P1** = needed soon after, **P2** = later.
 | T-09 | Application tracker showing the current stage and what the user must do next | P0 |
 | T-10 | Cohort group channel access through an invite link to a messaging group | P0 |
 | T-11 | Support: send a message to a Hajjly agent and see replies | P0 |
-| T-12 | Cancel a booking and see the refund amount that applies under the stated terms | P1 |
-| T-13 | Pre-departure pack: itinerary, briefing, packing checklist, emergency contacts | P1 |
-| T-14 | Post-trip feedback and rating | P1 |
+| T-12 | Cancel a booking and see the refund amount that applies under the stated terms. Built: the traveller sees the exact figure, then cancels the seat themselves | P1 |
+| T-13 | Pre-departure pack: itinerary, briefing, packing checklist, emergency contacts. Built: Home changes with each stage, travel pack that opens without internet, Umrah guide with a round counter, a page for each day of the trip. An admin fills in each cohort's details | P1 |
+| T-14 | Post-trip feedback and rating. Built: four scores, a comment and permission to share it | P1 |
+| T-17 | Account safety: optional two-step sign-in with recovery codes, sign out one device at a time, and a log of account activity | P1 |
+| T-18 | Built: when a trip is cancelled or a visa is refused, the traveller chooses to move, take a refund or (visa only) try again | P1 |
+| T-19 | Built: a payment link so family can pay one instalment without an account | P1 |
+| T-20 | Built: ask for seats for family and look after them; support and room requests; hello board and opt-in WhatsApp groups | P1 |
+| T-21 | Built: language for menus and main headings (Hausa, Yoruba, Igbo drafts, to be checked by native speakers), text size, less data, listen | P1 |
 | T-15 | Invite a friend to a cohort with a referral link | P2 |
 | T-16 | Alumni community and event listings | P2 |
 
@@ -217,7 +222,7 @@ Hajjly takes payment for a booking, not savings. The product must make this impo
 | P-05 | Admin can record an offline payment (for example a bank transfer to the operator) against a booking, with proof attached | P0 |
 | P-06 | Refund workflow: admin initiates, amount follows the cohort's refund terms, status visible to the traveller | P0 |
 | P-07 | Reconciliation view matching provider records, operator settlements and bookings | P0 |
-| P-08 | Staged booking payments (deposit to confirm the seat, balance before the deadline), each tied to the booking | P1, pending product owner decision |
+| P-08 | Staged booking payments (deposit to confirm the seat, balance before the deadline), each tied to the booking | Approved 26 December 2026. At once, 2 to 10 instalments or own dates, finished by the batch's final payment date. No interest; the payment provider's charge is passed on at cost and is not refunded. Reminders go out 7, 3 and 1 day before each date. A traveller can ask staff for more time once per payment, before its date |
 
 ### 7.3 Fee model (proposed, to confirm)
 
@@ -229,11 +234,11 @@ Hajjly takes payment for a booking, not savings. The product must make this impo
 
 | Situation | Refund |
 |---|---|
-| Cohort cancelled or fails minimum size | 100% of everything paid, or free transfer to another cohort |
+| Cohort cancelled or fails minimum size | The traveller chooses: 100% of everything paid except transaction charges, or free transfer to another cohort. No answer in 7 days: refunded automatically |
 | Traveller cancels more than 60 days before departure | Package price less operator's stated non-refundable costs. Service fee refunded. |
 | Traveller cancels 30 to 60 days before departure | Per operator's stated terms. Service fee not refunded. |
 | Traveller cancels less than 30 days before departure | Per operator's stated terms, which may be 0% |
-| Visa refused | Package price less costs already incurred by the operator, as shown in the terms |
+| Visa refused | Package price less costs already incurred by the operator, as shown in the terms. If they move instead, the visa cost already spent comes off what moves with them |
 
 Each package carries its own refund schedule. The product shows the schedule in plain language before payment.
 
@@ -377,7 +382,7 @@ These fill gaps in v1.0 so the tech team can start. Each one needs a yes or a ch
 
 ## 15. Open questions for the product owner
 
-1. Are staged booking payments wanted, and how are they described so they are never mistaken for savings? (P-08)
+1. ~~Are staged booking payments wanted?~~ Decided 26 December 2026: yes (P-08). The operator's share settles after each instalment. A missed payment moves the traveller, and what they have paid, to the next batch; they pay or are refunded the price difference. If no batch suits, the normal refund terms apply.
 2. Which licensed operator will run the pilot, and can they open a Paystack subaccount?
 3. Do the proposed refund defaults work for the pilot operator?
 4. What is the pilot cohort's minimum size, capacity and payment deadline?

@@ -2,13 +2,16 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
 const PUBLIC_ROUTES = [
-  { path: '/', heading: /sacred journey/i },
-  { path: '/how-it-works', heading: /four steps/i },
-  { path: '/why-hajjly', heading: /focus on your worship/i },
-  { path: '/faq', heading: /begin your journey/i },
-  { path: '/cohorts', heading: /find your cohort/i },
+  { path: '/', heading: /go with people\s*like you/i },
+  { path: '/how-it-works', heading: /how your umrah comes together/i },
+  { path: '/for-operators', heading: /more pilgrims, less paperwork/i },
+  { path: '/help', heading: /how can we help/i },
+  { path: '/cohorts', heading: /find your people/i },
   { path: '/auth', heading: /sign in|welcome|hajjly/i },
 ];
+
+// Audit the settled page: contrast cannot be judged halfway through a fade. See motion.spec.ts.
+test.use({ contextOptions: { reducedMotion: 'reduce' } });
 
 test.describe('Public routes, AC10 compliance & WCAG 2.1 AA', () => {
   for (const route of PUBLIC_ROUTES) {
@@ -49,6 +52,13 @@ test.describe('Public routes, AC10 compliance & WCAG 2.1 AA', () => {
         })),
         `WCAG 2.1 AA violations on ${route.path}`,
       ).toEqual([]);
+    });
+  }
+
+  for (const [from, to] of [['/faq', '/help'], ['/why-hajjly', '/how-it-works']] as const) {
+    test(`redirects ${from} to ${to}`, async ({ page }) => {
+      await page.goto(from);
+      expect(new URL(page.url()).pathname).toBe(to);
     });
   }
 

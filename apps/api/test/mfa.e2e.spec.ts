@@ -1,11 +1,10 @@
 import { INestApplication } from '@nestjs/common';
 import Redis from 'ioredis';
 import request from 'supertest';
-import { hashPassword } from '../src/modules/identity';
 import { PrismaService } from '../src/platform/prisma/prisma.service';
 import { Client, cookieFrom, createTestApp, FakeGoogleAuth, FakeOutbox, signInStaff, totpNow, uniqueEmail } from './helpers';
 
-describe('Staff and operator MFA (Email+Password + TOTP)', () => {
+describe('Staff and operator MFA (email code + TOTP)', () => {
   let app: INestApplication;
   let messages: FakeOutbox;
   let redis: Redis;
@@ -19,21 +18,21 @@ describe('Staff and operator MFA (Email+Password + TOTP)', () => {
   beforeEach(() => redis.flushdb());
   afterAll(() => app.close());
 
-  async function passwordStep(email: string, password = 'StaffPass123!') {
+  async function codeStep(email: string) {
+    await redis.del(`ecode:cooldown:SIGN_IN:${email}`);
     const client = await new Client(app).init();
-    const res = await client.post('/auth/login', { email, password });
+    const res = await client.signIn(messages, email);
     return { client, res };
   }
 
   it('enrols an authenticator on first sign-in, then requires it every time', async () => {
     const email = uniqueEmail('admin');
-    const passwordHash = await hashPassword('StaffPass123!');
-    const admin = await prisma.user.create({ data: { email, passwordHash, role: 'ADMIN', firstName: 'Amina', lastName: 'Admin', emailVerified: true, onboardedAt: new Date() } });
+    const admin = await prisma.user.create({ data: { email, role: 'ADMIN', firstName: 'Amina', lastName: 'Admin', emailVerified: true, onboardedAt: new Date() } });
 
-    const { client, res: challenge } = await passwordStep(email);
+    const { client, res: challenge } = await codeStep(email);
     expect(challenge.status).toBe(200);
     expect(challenge.body).toMatchObject({ kind: 'MFA_REQUIRED', enrolmentRequired: true });
-    expect(cookieFrom(challenge, 'hj_at')).toBeUndefined(); // no session after password alone
+    expect(cookieFrom(challenge, 'hj_at')).toBeUndefined(); // no session after the email code alone
 
     const enrol = await client.post('/auth/mfa/enrol', { mfaToken: challenge.body.mfaToken });
     expect(enrol.status).toBe(200);
@@ -54,7 +53,7 @@ describe('Staff and operator MFA (Email+Password + TOTP)', () => {
     expect(await prisma.auditLog.count({ where: { action: 'MFA_ENROLLED', entityId: admin.id } })).toBe(1);
 
     // Next sign-in: no enrolment; the code just used is refused (replay), the next one works.
-    const again = await passwordStep(email);
+    const again = await codeStep(email);
     expect(again.res.body).toMatchObject({ kind: 'MFA_REQUIRED', enrolmentRequired: false });
     const replay = await again.client.post('/auth/mfa/verify', { mfaToken: again.res.body.mfaToken, code: totpNow(secret) });
     expect(replay.body.error.message).toMatch(/already used/);
@@ -68,8 +67,8 @@ describe('Staff and operator MFA (Email+Password + TOTP)', () => {
 
   it('an MFA challenge token is not a session', async () => {
     const email = uniqueEmail('agent');
-    await prisma.user.create({ data: { email, passwordHash: await hashPassword('StaffPass123!'), role: 'AGENT', emailVerified: true } });
-    const { res } = await passwordStep(email);
+    await prisma.user.create({ data: { email, role: 'AGENT', emailVerified: true } });
+    const { res } = await codeStep(email);
     const me = await request(app.getHttpServer()).get('/api/v1/me').set('Authorization', `Bearer ${res.body.mfaToken}`);
     expect(me.status).toBe(401);
   });
@@ -85,9 +84,9 @@ describe('Staff and operator MFA (Email+Password + TOTP)', () => {
   });
 
   it('locks the challenge after 5 wrong codes', async () => {
-    const { userId, secret, password } = await signInStaff(app, messages, { role: 'AGENT' });
+    const { userId, secret } = await signInStaff(app, messages, { role: 'AGENT' });
     const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    const { client, res } = await passwordStep(user.email!, password);
+    const { client, res } = await codeStep(user.email!);
     const bad = totpNow(secret) === '000000' ? '111111' : '000000';
     for (let i = 0; i < 5; i++) await client.post('/auth/mfa/verify', { mfaToken: res.body.mfaToken, code: bad });
     const locked = await client.post('/auth/mfa/verify', { mfaToken: res.body.mfaToken, code: totpNow(secret, 1) });

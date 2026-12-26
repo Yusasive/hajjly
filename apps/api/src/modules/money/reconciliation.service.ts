@@ -14,6 +14,9 @@ const STUCK_AFTER_MS = 60 * 60_000;
 /** Lagos is UTC+1 all year (no daylight saving). */
 const LAGOS_OFFSET_MS = 3_600_000;
 
+/** What the card or account was charged: the seat payment and the provider's charge. */
+const charged = (p: { amountMinor: bigint; chargeMinor: bigint }) => p.amountMinor + p.chargeMinor;
+
 /** The Lagos calendar day as UTC instants: [00:00 WAT, next 00:00 WAT). */
 export function lagosDay(date: string): { start: Date; end: Date } {
   const start = new Date(Date.parse(`${date}T00:00:00Z`) - LAGOS_OFFSET_MS);
@@ -106,13 +109,13 @@ export class ReconciliationService {
     const items: NewItem[] = [];
     for (const t of theirs) {
       const p = known.find((k) => k.providerReference === t.reference);
-      const base = { kind: 'TRANSACTION', providerReference: t.reference, actualMinor: t.amountMinor, paymentId: p?.id ?? null, expectedMinor: p?.amountMinor ?? null };
+      const base = { kind: 'TRANSACTION', providerReference: t.reference, actualMinor: t.amountMinor, paymentId: p?.id ?? null, expectedMinor: p ? charged(p) : null };
       if (!p || p.status !== 'SUCCESS') items.push({ ...base, result: 'MISSING_IN_HAJJLY' });
-      else items.push({ ...base, result: p.amountMinor === t.amountMinor ? 'MATCHED' : 'AMOUNT_MISMATCH' });
+      else items.push({ ...base, result: charged(p) === t.amountMinor ? 'MATCHED' : 'AMOUNT_MISMATCH' });
     }
     const seen = new Set(refs);
     for (const p of ours) {
-      if (!seen.has(p.providerReference!)) items.push({ kind: 'TRANSACTION', result: 'MISSING_AT_PROVIDER', providerReference: p.providerReference, paymentId: p.id, expectedMinor: p.amountMinor, actualMinor: null });
+      if (!seen.has(p.providerReference!)) items.push({ kind: 'TRANSACTION', result: 'MISSING_AT_PROVIDER', providerReference: p.providerReference, paymentId: p.id, expectedMinor: charged(p), actualMinor: null });
     }
     return items;
   }

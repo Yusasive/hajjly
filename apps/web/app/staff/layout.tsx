@@ -5,7 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
-import { BrandWordmark } from '@/components/site-header';
+import { LogoLink } from '@/components/brand/logo';
 import { api } from '@/lib/api';
 import { meQueryKey, useMe } from '@/lib/session';
 
@@ -154,11 +154,11 @@ export default function StaffLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="op">
-      {menuOpen && <div className="op-shade" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
+      <div className={`op-shade${menuOpen ? ' op-open' : ''}`} onClick={() => setMenuOpen(false)} aria-hidden="true" />
 
       <aside className={`op-side${menuOpen ? ' op-open' : ''}`}>
         <div className="op-side-brand">
-          <BrandWordmark href="/" />
+          <LogoLink width={128} />
         </div>
 
         <nav aria-label={isAdmin ? 'Super Admin' : 'Staff'}>
@@ -166,6 +166,7 @@ export default function StaffLayout({ children }: { children: ReactNode }) {
             <>
               <span className="op-side-label">Platform</span>
               {navLink('/staff/overview', 'Overview', 'home')}
+              {navLink('/staff/batches', 'Batches', 'receipt')}
               {navLink('/staff/cohorts', 'Cohorts', 'users')}
               {navLink('/staff/applications', 'Applications', 'file')}
               {navLink('/staff/queue', 'Document queue', 'shield')}
@@ -177,10 +178,12 @@ export default function StaffLayout({ children }: { children: ReactNode }) {
 
               <span className="op-side-label">Finance</span>
               {navLink('/staff/refunds', 'Refunds', 'receipt')}
+              {navLink('/staff/time-requests', 'More time', 'receipt')}
               {navLink('/staff/reconciliation', 'Reconciliation', 'check')}
 
               <span className="op-side-label">Operations</span>
               {navLink('/staff/support', 'Support inbox', 'headphones')}
+              {navLink('/staff/feedback', 'Trip feedback', 'file')}
               {navLink('/staff/templates', 'Templates', 'settings')}
             </>
           ) : (
@@ -189,9 +192,12 @@ export default function StaffLayout({ children }: { children: ReactNode }) {
               {navLink('/staff/overview', 'Overview', 'home')}
               {navLink('/staff/applications', 'Applications', 'file')}
               {navLink('/staff/queue', 'Document queue', 'shield')}
+              {navLink('/staff/time-requests', 'More time', 'receipt')}
               {navLink('/staff/support', 'Support inbox', 'headphones')}
+              {navLink('/staff/feedback', 'Trip feedback', 'file')}
 
               <span className="op-side-label">Coordination</span>
+              {navLink('/staff/batches', 'Batches', 'receipt')}
               {navLink('/staff/cohorts', 'Cohorts', 'users')}
               {navLink('/staff/operators', 'Operators', 'users')}
               {navLink('/staff/packages', 'Packages', 'package')}

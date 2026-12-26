@@ -339,10 +339,14 @@
     grid-template-columns: 1fr;
   }
   .op-side {
-    display: none;
+    visibility: hidden;
+    translate: -100%;
+    transition: translate var(--t-base) var(--ease-out), visibility 0s var(--t-base);
   }
   .op-side.op-open {
-    display: flex;
+    visibility: visible;
+    translate: none;
+    transition-delay: 0s;
   }
   .op-base {
     margin-left: 0;
