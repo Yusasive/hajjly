@@ -10,6 +10,7 @@ import { BookingStateMachine } from './booking.state-machine';
 import { actsFor, mayAct } from './access';
 import { BookingsService, canMoveFreely, snapshotOf } from './bookings.service';
 import { addDays, lagosDate } from './dates';
+import { PausesService } from './pauses.service';
 import { paidTowards, PlansService } from './plans.service';
 
 /** Time to make the first payment after a move: long enough for every reminder. */
@@ -42,6 +43,7 @@ export class MovesService {
     private readonly plans: PlansService,
     private readonly states: BookingStateMachine,
     private readonly seats: CohortSeats,
+    private readonly pauses: PausesService,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
   ) {}
@@ -105,8 +107,9 @@ export class MovesService {
 
   // ------------------------------------------------------------ Worker
 
-  /** Moves every seat whose payment date has passed. Safe to repeat. */
+  /** Moves every seat whose payment date has passed. Safe to repeat. Nobody moves while payments are paused. */
   async moveOverdue(now = new Date()): Promise<number> {
+    if (await this.pauses.paused()) return 0;
     const late = await this.prisma.booking.findMany({
       where: { status: 'PAID', instalments: { some: { paidAt: null, dueAt: { lt: now } } }, cohort: { status: { in: ['OPEN', 'FULL', 'CONFIRMED'] } } },
       select: { id: true },

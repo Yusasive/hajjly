@@ -56,11 +56,38 @@ export class StaffSupportController {
 
   @Post(':id/messages')
   reply(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(replySchema)) body: z.output<typeof replySchema>): Promise<SupportThreadView> {
-    return this.support.replyAsStaff(user, id, body.body);
+    return this.support.replyAsStaff(user, id, body.body, body.internal ?? false);
   }
 
   @Patch(':id')
   update(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(updateThreadSchema)) body: z.output<typeof updateThreadSchema>): Promise<SupportThreadView> {
     return this.support.update(user, id, body);
+  }
+}
+
+/** Artboard 22: messages between an operator and Hajjly. */
+@Roles('OPERATOR')
+@Controller('operator/messages/threads')
+export class OperatorSupportController {
+  constructor(private readonly support: SupportService) {}
+
+  @Get()
+  list(@CurrentUser() user: AuthUser): Promise<SupportThreadView[]> {
+    return this.support.listForOperator(user);
+  }
+
+  @Post()
+  create(@CurrentUser() user: AuthUser, @Body(new ZodPipe(newThreadSchema)) body: z.output<typeof newThreadSchema>): Promise<SupportThreadView> {
+    return this.support.createForOperator(user, body);
+  }
+
+  @Get(':id')
+  get(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string): Promise<SupportThreadView> {
+    return this.support.getForOperator(user, id);
+  }
+
+  @Post(':id/messages')
+  reply(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(replySchema)) body: z.output<typeof replySchema>): Promise<SupportThreadView> {
+    return this.support.replyAsOperator(user, id, body.body);
   }
 }

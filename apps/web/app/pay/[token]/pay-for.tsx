@@ -8,6 +8,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiClientError } from '@/lib/api';
 import { dateRange, naira, weekday } from '@/lib/format';
+import { toast } from '@/lib/toast';
 
 const Shell = ({ title, children }: { title: string; children: ReactNode }) => (
   <div className="bg-[var(--hb-mist)]"><div className="mx-auto flex w-full max-w-[1040px] flex-col gap-7 px-5 py-10 sm:py-16">
@@ -74,7 +75,7 @@ export function PayFor() {
       try { sessionStorage.setItem(NAME_KEY, form.name.trim()); } catch { /* only used to say thank you by name */ }
       window.location.assign(start.authorizationUrl);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      toast.error(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
       setBusy(false);
       if (err instanceof ApiClientError && err.status === 409) void link.refetch();
     }

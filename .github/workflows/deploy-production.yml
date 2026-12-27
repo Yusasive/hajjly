@@ -27,7 +27,22 @@ env:
   CLUSTER: hajjly-production
 
 jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @hajjly/api db:generate
+      - run: pnpm typecheck && pnpm check
+
   deploy:
+    needs: [verify]
     if: vars.PROD_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-latest
     environment: production

@@ -1,14 +1,10 @@
 'use client';
 
-import { LANGUAGES, type Language, type MeResponse, type Preferences, type TextSize } from '@hajjly/shared';
-import { Notice } from '@hajjly/ui';
-import { useQueryClient } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { LANGUAGES, type Language, type TextSize } from '@hajjly/shared';
 import { Photo } from '@/components/traveller/photo';
-import { errorText, Loading, Panel, Pills } from '@/components/traveller/ui';
-import { api } from '@/lib/api';
-import { usePrefs } from '@/lib/prefs';
-import { meQueryKey, useMe } from '@/lib/session';
+import { Loading, Panel, Pills } from '@/components/traveller/ui';
+import { usePrefs, useSetPrefs } from '@/lib/prefs';
+import { useMe } from '@/lib/session';
 
 const SAMPLE: Record<Language, string> = { en: 'The visa is approved.', ha: 'An amince da bizar.', yo: 'Wọ́n ti fọwọ́ sí físà náà.', ig: 'A nabatala visa ahụ.' };
 const SIZES: [TextSize, string][] = [['NORMAL', 'Normal'], ['LARGE', 'Large'], ['LARGEST', 'Largest']];
@@ -17,25 +13,9 @@ const SIZES: [TextSize, string][] = [['NORMAL', 'Normal'], ['LARGE', 'Large'], [
 export default function DisplayPage() {
   const me = useMe();
   const prefs = usePrefs();
-  const queryClient = useQueryClient();
-  const [error, setError] = useState<string>();
-  const latest = useRef(0);
+  const set = useSetPrefs();
   if (!me.data) return <Loading />;
 
-  const set = async (change: Partial<Preferences>) => {
-    const before = queryClient.getQueryData<MeResponse>(meQueryKey)!;
-    const preferences = { ...prefs, ...change };
-    const turn = ++latest.current;
-    setError(undefined);
-    queryClient.setQueryData(meQueryKey, { ...before, preferences });
-    try {
-      const saved = await api<MeResponse>('/me/preferences', { method: 'PUT', body: preferences });
-      if (turn === latest.current) queryClient.setQueryData(meQueryKey, saved);
-    } catch (err) {
-      if (turn === latest.current) queryClient.setQueryData(meQueryKey, before);
-      setError(errorText(err, 'We couldn’t save that. Try again.'));
-    }
-  };
   const toggle = (key: 'lessData' | 'listen', label: string) => (
     <div className="tp-row justify-between">
       <span id={`${key}-label`} className="font-semibold">{label}</span>
@@ -45,7 +25,6 @@ export default function DisplayPage() {
 
   return (
     <>
-      {error && <Notice tone="error">{error}</Notice>}
       <div className="tp-two">
         <Panel title="Language">
           <Pills label="Language" options={LANGUAGES} on={(v) => v === prefs.language} onPick={(language) => void set({ language })} />

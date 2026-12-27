@@ -13,6 +13,8 @@ export interface InitialiseInput {
   hajjlyFeeMinor: bigint;
   feeBearer: 'account' | 'subaccount';
   callbackUrl: string;
+  /** Only these ways to pay. Everything the provider offers when empty. */
+  channels?: string[];
   metadata: Record<string, string>;
 }
 
@@ -34,6 +36,7 @@ export type WebhookEvent =
   | { type: 'CHARGE_SUCCESS'; reference: string; raw: unknown }
   /** Refund events: only hints. The worker asks the provider for the refund before changing anything. */
   | { type: 'REFUND'; reference: string; status: string; refundId: string | null; merchantNote: string | null; raw: unknown }
+  | { type: 'DISPUTE'; disputeId: string; reference: string | null; amountMinor: bigint; currency: string; dueAt: Date | null; reason: string; raw: unknown }
   | { type: 'OTHER'; name: string; raw: unknown };
 
 export interface Bank {

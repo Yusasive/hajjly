@@ -5,10 +5,13 @@ import { Button, Field, Notice } from '@hajjly/ui';
 import { useState } from 'react';
 import { SimpleMarkdown } from '@/components/simple-markdown';
 import { api } from '@/lib/api';
+import { useSiteStatus } from '@/lib/care';
 import { useCheckout } from '@/lib/checkout';
 import { longDate, naira } from '@/lib/format';
 import { useMe } from '@/lib/session';
 import { lagosToday } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
+import { Paused } from './paused';
 import { kobo, PlanPicker, usePlan } from './plan';
 import { errorText, Facts, Panel } from './ui';
 
@@ -45,7 +48,12 @@ export function TermsInShort() {
  * P-01 / PRD 7.1 rule 5: the price, the payment dates and the refund terms are
  * shown and accepted before any payment is requested. Then off to the payment partner.
  */
-export function PayPanel({ booking: b }: { booking: BookingView }) {
+export function PayPanel({ booking }: { booking: BookingView }) {
+  const pause = useSiteStatus().data?.pause;
+  return pause ? <Paused booking={booking} pause={pause} /> : <PlanAndPay booking={booking} />;
+}
+
+function PlanAndPay({ booking: b }: { booking: BookingView }) {
   const me = useMe();
   const state = usePlan(Number(b.price.total.amountMinor), lagosToday(), b.cohort.finalPaymentDate, b.termsAcceptedAt ? b.plan.instalments.length || 6 : 6);
   const { choice, dates, charge } = state.plan;
@@ -67,7 +75,7 @@ export function PayPanel({ booking: b }: { booking: BookingView }) {
       await checkout('NEXT', JSON.stringify(choice), needsEmail ? email : undefined);
     } catch (err) {
       setBusy(false);
-      setError(errorText(err));
+      toast.error(errorText(err));
     }
   };
 

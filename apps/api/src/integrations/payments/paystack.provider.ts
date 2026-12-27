@@ -36,6 +36,7 @@ export class PaystackProvider implements PaymentProvider {
       currency: input.currency,
       reference: input.reference,
       callback_url: input.callbackUrl,
+      ...(input.channels ? { channels: input.channels } : {}),
       subaccount: input.subaccountCode,
       transaction_charge: Number(input.hajjlyFeeMinor),
       bearer: input.feeBearer,
@@ -71,13 +72,40 @@ export class PaystackProvider implements PaymentProvider {
   parseWebhook(rawBody: Buffer): WebhookEvent {
     const body = JSON.parse(rawBody.toString('utf8')) as {
       event: string;
-      data?: { reference?: string; status?: string; transaction_reference?: string; transaction?: { reference?: string }; id?: number | string; refund_reference?: string; merchant_note?: string | null };
+      data?: {
+        reference?: string;
+        status?: string;
+        transaction_reference?: string;
+        transaction?: { reference?: string; amount?: number; currency?: string };
+        id?: number | string;
+        refund_reference?: string;
+        merchant_note?: string | null;
+        refund_amount?: number;
+        currency?: string;
+        dueAt?: string;
+        due_at?: string;
+        reason?: string;
+      };
     };
     if (body.event === 'charge.success' && body.data?.reference) return { type: 'CHARGE_SUCCESS', reference: body.data.reference, raw: body };
     if (body.event?.startsWith('refund.')) {
       const ref = body.data?.transaction_reference ?? body.data?.transaction?.reference ?? '';
       const id = body.data?.id ?? body.data?.refund_reference;
       return { type: 'REFUND', reference: ref, status: body.event.slice('refund.'.length), refundId: id == null ? null : String(id), merchantNote: body.data?.merchant_note ?? null, raw: body };
+    }
+    if (body.event?.startsWith('charge.dispute.')) {
+      const d = body.data;
+      const dueStr = d?.dueAt ?? d?.due_at;
+      return {
+        type: 'DISPUTE',
+        disputeId: String(d?.id ?? ''),
+        reference: d?.transaction?.reference ?? d?.reference ?? null,
+        amountMinor: BigInt(d?.refund_amount ?? d?.transaction?.amount ?? 0),
+        currency: d?.currency ?? d?.transaction?.currency ?? 'NGN',
+        dueAt: dueStr ? new Date(dueStr) : null,
+        reason: d?.reason ?? body.event,
+        raw: body,
+      };
     }
     return { type: 'OTHER', name: body.event, raw: body };
   }

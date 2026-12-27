@@ -8,6 +8,7 @@ import { loggerParams } from './logging/logger';
 import { OutboxModule } from './outbox/outbox.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
+import { PlatformRulesModule } from './rules/platform-rules.module';
 
 /** Shared infrastructure used by both the api and worker processes. */
 @Module({
@@ -19,6 +20,7 @@ import { RedisModule } from './redis/redis.module';
     AuditModule,
     OutboxModule,
     CryptoModule,
+    PlatformRulesModule,
   ],
 })
 export class PlatformModule {}

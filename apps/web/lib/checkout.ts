@@ -1,6 +1,6 @@
 'use client';
 
-import type { BookingView, PaymentStart } from '@hajjly/shared';
+import type { BookingView, PayChannel, PaymentStart } from '@hajjly/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -10,12 +10,12 @@ import { api, idempotencyKey } from './api';
 export function useCheckout(bookingId: string) {
   const keys = useRef(new Map<string, string>());
   return useCallback(
-    async (pay: 'NEXT' | 'ALL', choice: string, email?: string) => {
-      const name = `${pay} ${choice} ${email ?? ''}`;
+    async (pay: 'NEXT' | 'ALL', choice: string, email?: string, channel?: PayChannel) => {
+      const name = `${pay} ${choice} ${email ?? ''} ${channel ?? ''}`;
       const key = keys.current.get(name) ?? idempotencyKey();
       keys.current.set(name, key);
       try {
-        const start = await api<PaymentStart>(`/bookings/${bookingId}/payments`, { method: 'POST', body: { pay, ...(email ? { email } : {}) }, headers: { 'idempotency-key': key } });
+        const start = await api<PaymentStart>(`/bookings/${bookingId}/payments`, { method: 'POST', body: { pay, ...(email ? { email } : {}), ...(channel ? { channel } : {}) }, headers: { 'idempotency-key': key } });
         window.location.assign(start.authorizationUrl);
       } catch (err) {
         keys.current.delete(name);
@@ -41,10 +41,15 @@ export function usePaymentReturn(bookingId: string, path: string): [PaymentRetur
       .then((b) => {
         queryClient.setQueryData(['booking', bookingId], b);
         void queryClient.invalidateQueries({ queryKey: ['bookings'] });
+        // Stays on "checking" until the page about failed payments opens.
+        if (b.lastPayment?.failed && b.lastPayment.reference === reference) return router.replace(`/bookings/${bookingId}/pay/failed`);
         setState(b.payments.some((p) => p.reference === reference) ? 'done' : 'waiting');
+        router.replace(path);
       })
-      .catch(() => setState('waiting')) // the webhook or stale check will still apply it
-      .finally(() => router.replace(path));
+      .catch(() => {
+        setState('waiting'); // the webhook or stale check will still apply it
+        router.replace(path);
+      });
   }, [reference, bookingId, path, queryClient, router]);
   return [state, () => setState(undefined)];
 }

@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { BookingsService } from './bookings.service';
+import { WaitingListService } from './waiting-list.service';
 
 const BATCH = 200;
 /** Architecture 15: more than this many overdue holds in one run means delayed jobs are failing. */
@@ -8,7 +9,7 @@ export const SWEEP_ALERT_THRESHOLD = 10;
 /**
  * Layer two of hold expiry (TRD 6.2): every 5 minutes, expire any HELD booking
  * past its expiry. Uses only Postgres, so holds still expire if Redis loses
- * its jobs or is down.
+ * its jobs or is down. Seats that come free then go to the waiting list.
  */
 @Injectable()
 export class HoldSweeper implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -16,7 +17,10 @@ export class HoldSweeper implements OnApplicationBootstrap, OnApplicationShutdow
   private timer?: NodeJS.Timeout;
   private running = false;
 
-  constructor(private readonly bookings: BookingsService) {}
+  constructor(
+    private readonly bookings: BookingsService,
+    private readonly waitingList: WaitingListService,
+  ) {}
 
   onApplicationBootstrap(): void {
     if (process.env.HOLD_SWEEPER_AUTOSTART === 'false') return;
@@ -44,6 +48,8 @@ export class HoldSweeper implements OnApplicationBootstrap, OnApplicationShutdow
       } else if (expired) {
         this.logger.log({ expired }, 'Sweeper expired overdue holds');
       }
+      const { offered, closed } = await this.waitingList.sweep();
+      if (offered || closed) this.logger.log({ offered, closed }, 'Waiting lists checked');
       return expired;
     } finally {
       this.running = false;

@@ -8,6 +8,7 @@ import { StatusBadge } from '@/components/status-badge';
 import { Select, TextArea } from '@/components/forms/inputs';
 import { api, idempotencyKey } from '@/lib/api';
 import { formatDateTime, money } from '@/lib/format';
+import { toast } from '@/lib/toast';
 
 const CAUSES = [
   { value: 'TRAVELLER', label: 'Traveller cancels (schedule applies)' },
@@ -22,7 +23,6 @@ export function CancelAndRefund({ bookingId, onDone }: { bookingId: string; onDo
   const [cause, setCause] = useState<(typeof CAUSES)[number]['value']>('TRAVELLER');
   const [costsNaira, setCostsNaira] = useState('');
   const [note, setNote] = useState('');
-  const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const key = useRef(idempotencyKey());
   const costsMinor = cause === 'VISA_REFUSED' && costsNaira ? String(Math.round(Number(costsNaira) * 100)) : undefined;
@@ -37,13 +37,12 @@ export function CancelAndRefund({ bookingId, onDone }: { bookingId: string; onDo
   const submit = async () => {
     if (!confirm('Cancel this booking and release the seat? This cannot be undone.')) return;
     setBusy(true);
-    setError(undefined);
     try {
       await api(`/staff/bookings/${bookingId}/refunds`, { method: 'POST', body: { cause, note, ...(costsMinor ? { operatorCostsMinor: costsMinor } : {}) }, headers: { 'idempotency-key': key.current } });
       setOpen(false);
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      toast.error(err instanceof Error ? err.message : 'Failed');
       key.current = idempotencyKey();
     } finally {
       setBusy(false);
@@ -67,7 +66,6 @@ export function CancelAndRefund({ bookingId, onDone }: { bookingId: string; onDo
       )}
       {quote.error && <Notice tone="error">{quote.error instanceof Error ? quote.error.message : 'Could not work out the refund.'}</Notice>}
       <TextArea label="Note (kept in the audit log)" className="min-h-20" value={note} onChange={(e) => setNote(e.target.value)} />
-      {error && <Notice tone="error">{error}</Notice>}
       <div className="flex gap-2">
         <Button onClick={submit} loading={busy} disabled={note.trim().length < 5 || !q}>Cancel booking{q && q.calculation.amountMinor !== '0' ? ' and refund' : ''}</Button>
         <Button variant="ghost" onClick={() => setOpen(false)}>Back</Button>
@@ -78,16 +76,14 @@ export function CancelAndRefund({ bookingId, onDone }: { bookingId: string; onDo
 
 /** One refund with the actions this admin may take. */
 export function RefundCard({ refund, me, onChange, showBooking = false }: { refund: RefundView; me: MeResponse; onChange: (r: RefundView) => void; showBooking?: boolean }) {
-  const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const isAdmin = me.role === 'ADMIN';
   const act = async (path: string, body: object = {}, idem = false) => {
     setBusy(true);
-    setError(undefined);
     try {
       onChange(await api<RefundView>(`/staff/refunds/${refund.id}/${path}`, { method: 'POST', body, ...(idem ? { headers: { 'idempotency-key': idempotencyKey() } } : {}) }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      toast.error(err instanceof Error ? err.message : 'Failed');
     } finally {
       setBusy(false);
     }
@@ -106,7 +102,6 @@ export function RefundCard({ refund, me, onChange, showBooking = false }: { refu
         <StatusBadge status={refund.status} />
       </div>
       {refund.status === 'REQUESTED' && refund.needsSecondApproval && <p className="text-sm text-ink/70">Waiting for a second admin.</p>}
-      {error && <Notice tone="error">{error}</Notice>}
       {isAdmin && (
         <div className="flex flex-wrap gap-2">
           {refund.status === 'REQUESTED' && (

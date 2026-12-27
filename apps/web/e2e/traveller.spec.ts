@@ -8,7 +8,8 @@ const PRICE = { packagePrice: ngn(3_450_000), serviceFee: ngn(150_000), total: n
 const ME = { id: 'u1', email: 'aisha@hajjly.test', firstName: 'Aisha', lastName: 'Bello', role: 'TRAVELLER', phone: null, emailVerified: true, onboardedAt: day(-9), avatarUrl: null, profession: 'Product designer', city: 'Lagos', operatorId: null, consents: [{ type: 'PRIVACY_NOTICE', version: '1', granted: true }, { type: 'MARKETING', version: '1', granted: false }], interests: ['Design'], communityTags: ['TECH'], whatsapp: null, nextOfKin: null, preferences: { language: 'en', textSize: 'NORMAL', lessData: false, listen: false } };
 
 type Over = Record<string, unknown>;
-const date = (n: number) => day(n).slice(0, 10);
+/** Days are counted in Lagos, as the dashboard counts them. */
+const date = (n: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(new Date(day(n)));
 const pay = (n: number, naira: number, at: number) => ({ id: `p${n}`, reference: `HJ-REF-${n}`, receiptNumber: `HJ-R-000${n}`, receiptReady: true, amount: ngn(naira), charge: ngn(2_000), paidAt: day(at) });
 /** `count` equal payments of the full price, the first `done` of them made. */
 const plan = (count: number, done: number, over: Over = {}) => {
@@ -19,14 +20,14 @@ const plan = (count: number, done: number, over: Over = {}) => {
   };
 };
 const booking = (over: Over = {}) => ({
-  id: 'b1', reference: 'HJ-7K2M', status: 'PAID', visaCost: ngn(0), canMove: true, keepTogether: true, traveller: { name: 'Aisha Bello', mine: true, relation: null },
-  cohort: { id: 'c1', slug: 'tech', title: 'Tech Umrah', departureDate: day(128).slice(0, 10), returnDate: day(139).slice(0, 10), operatorName: 'SAMPLE Travels', access: 'APPLICATION', communityTag: 'TECH', batchName: 'Batch 1', finalPaymentDate: date(68) },
+  id: 'b1', reference: 'HJ-7K2M', status: 'PAID', visaCost: ngn(0), canMove: true, keepTogether: true, waiting: null, fromWaitingList: false, lastPayment: null, traveller: { name: 'Aisha Bello', mine: true, relation: null },
+  cohort: { id: 'c1', slug: 'tech', title: 'Tech Umrah', departureDate: date(128), returnDate: date(139), operatorName: 'SAMPLE Travels', access: 'APPLICATION', communityTag: 'TECH', batchName: 'Batch 1', finalPaymentDate: date(68) },
   plan: plan(1, 1), payments: [pay(1, 3_600_000, -3)], fullyPaidAt: day(-3), move: null, movedToId: null,
   price: PRICE, refundSchedule: [{ daysBeforeDepartureMin: 60, percentOfPackage: 90, serviceFeeRefundable: true }, { daysBeforeDepartureMin: 0, percentOfPackage: 0, serviceFeeRefundable: false }],
   termsVersion: 2, termsMarkdown: '## Terms\n\nThe full terms of the package.', termsAcceptedAt: null, holdExpiresAt: null, paidAt: day(-3), cancelledAt: null, cancelReason: null,
   application: { id: 'a1', status: 'APPROVED', reviewNote: null }, createdAt: day(-5), receiptAvailable: true, stage: null, nextAction: 'Seat confirmed. Upload your documents.', ...over,
 });
-const cohort = (over: Over = {}) => ({ id: 'c1', slug: 'tech', title: 'Tech Umrah', communityTag: 'TECH', access: 'APPLICATION', status: 'OPEN', departureDate: day(128).slice(0, 10), returnDate: day(139).slice(0, 10), capacity: 20, seatsLeft: 3, operatorName: 'SAMPLE Travels', packageName: 'P', batch: { id: 'ba1', name: 'Batch 1' }, price: PRICE, inclusions: [{ label: 'Return flights', detail: 'Lagos to Madinah, and home from Jeddah.' }, { label: 'Hotels', detail: 'Walking distance from both mosques.' }], ...over });
+const cohort = (over: Over = {}) => ({ id: 'c1', slug: 'tech', title: 'Tech Umrah', communityTag: 'TECH', access: 'APPLICATION', status: 'OPEN', departureDate: date(128), returnDate: date(139), capacity: 20, seatsLeft: 3, operatorName: 'SAMPLE Travels', packageName: 'P', batch: { id: 'ba1', name: 'Batch 1' }, price: PRICE, inclusions: [{ label: 'Return flights', detail: 'Lagos to Madinah, and home from Jeddah.' }, { label: 'Hotels', detail: 'Walking distance from both mosques.' }], ...over });
 const doc = (status: string, rejectionReason: string | null = null) => ({ id: 'd1', status, fileName: 'passport.jpg', sizeBytes: 1, uploadedAt: day(-1), rejectionReason, scanned: true, reviewedAt: null });
 const DOCS = {
   bookingId: 'b1', canUpload: true, stage: null, history: [], nextOfKin: null, groupInviteUrl: null, needsDocumentConsent: false, retrying: false,
@@ -52,7 +53,7 @@ const ACTIVITY = [
 
 const DAY_PLAN = [{ time: '08:00', title: 'Breakfast', text: 'Bring your ihram clothes down with you.' }, { time: 'After Isha', title: 'Umrah, together', text: '' }];
 const INFO = {
-  sample: true, departureCity: 'Lagos', meetAt: 'Terminal 2, by the main doors', bags: 'Two bags of 23 kg each', meetingPoint: 'the clock by gate 79', hajjlyPhone: '+234 000 000 0000', emergencyPhone: '911', guideCheckedBy: '',
+  sample: true, departureCity: 'Lagos', meetAt: 'Terminal 2, by the main doors', bags: 'Two bags of 23 kg each', meetingPoint: 'the clock by gate 79', hajjlyPhone: '+234 000 000 0000', emergencyPhone: '911', insurer: 'SAMPLE Insurance', policyNumber: 'SAMPLE-0001', insurancePhone: '+966 000 000 010', missionPhone: '+966 000 000 011', guideCheckedBy: '',
   days: Array.from({ length: 12 }, (_, i) => ({ title: i === 5 ? 'Coach to Makkah, and Umrah together' : `A day in Madinah ${i + 1}`, text: 'With your guides.', plan: DAY_PLAN })),
   flights: [{ route: 'Lagos to Madinah', number: 'SAMPLE 101', departs: '10:00', arrives: '18:30' }],
   hotels: [{ city: 'Madinah', name: 'SAMPLE Hotel Madinah', nights: 4, fromDay: 1, address: 'Near the Prophet’s Mosque', nameArabic: 'فندق تجريبي المدينة', addressArabic: 'المدينة المنورة', phone: '+966 000 000 001' }, { city: 'Makkah', name: 'SAMPLE Hotel Makkah', nights: 7, fromDay: 5, address: 'Near the Haram', nameArabic: 'فندق تجريبي مكة', addressArabic: 'مكة المكرمة', phone: '' }],
@@ -64,7 +65,14 @@ const LINK = { id: 'l1', url: 'http://localhost:3000/pay/abcdefghijklmnopqrstuvw
 const PAY_FOR = { state: 'OPEN', travellerFirstName: 'Aisha', forName: 'Uncle Sani', note: 'Would you help with one payment?', amount: ngn(600_000), charge: ngn(2_000), trip: { title: 'Tech Umrah', departureDate: date(128), returnDate: date(139), operatorName: 'SAMPLE Travels' }, dueDate: date(8) };
 const NEEDS = { needs: { support: ['WHEELCHAIR'], about: 'My knee is weak.', shareWith: 'Maimuna Ojo', lowerFloor: true, ownRoom: false, savedAt: day(-3) }, reply: { text: 'A wheelchair will meet you.', room: 'Room 2, third floor', arranged: true, at: day(-1) } };
 
-interface World { trip?: object; group?: object; links?: object[]; payFor?: object; needs?: object; passport?: object; twoStep?: boolean; feedback?: object; options?: object[]; bookings?: ReturnType<typeof booking>[]; docs?: object; threads?: object[]; refunds?: object[]; me?: object }
+const AGREED = {
+  trips: [{ bookingId: 'b1', reference: 'HJ-7K2M', title: 'Tech Umrah', termsVersion: 2, acceptedAt: day(-5), terms: '## Terms\n\nThe full terms of the package.', refundTerms: ['Cancel 60 days or more before departure: 90% of the package price is refunded.'], plan: [{ amount: ngn(600_000), dueDate: date(8) }, { amount: ngn(600_000), dueDate: date(38) }], planChosenAt: day(-5), sharesNeeds: true, sharesNumber: false, reviewShared: true }],
+  privacy: { version: '1', acceptedAt: day(-9) }, newTripsByEmail: false, closingAskedAt: null, hasSeat: true,
+};
+const COMPLAINT = { id: 'k1', number: 'HC-0147', about: 'HAJJLY', body: 'Two reminders on the same day.', wanted: null, state: 'ANSWERED', answerBy: date(4), answer: { text: 'You’re right, and we’ve fixed it.', by: 'Maryam', at: day(-1) }, review: null, createdAt: day(-3) };
+const PAUSE = { notices: [{ id: 'n1', kind: 'NOTICE', text: 'Our office is closed on Friday.', startedAt: day(-1), endedAt: null }], pause: { id: 'n2', kind: 'PAYMENT_PAUSE', text: 'Payments are paused while our payment partner fixes a problem.', startedAt: day(-1), endedAt: null, willTellMe: false } };
+
+interface World { status?: typeof PAUSE; agreed?: object; complaints?: object[]; help?: object; upload?: 'refuse' | 'drop'; trip?: object; group?: object; links?: object[]; payFor?: object; needs?: object; passport?: object; twoStep?: boolean; feedback?: object; options?: object[]; bookings?: ReturnType<typeof booking>[]; docs?: object; threads?: object[]; refunds?: object[]; me?: object }
 
 async function open(page: Page, path: string, w: World = {}) {
   const calls: { method: string; path: string; body: unknown }[] = [];
@@ -91,6 +99,16 @@ async function open(page: Page, path: string, w: World = {}) {
     if (p.startsWith('/pay/')) return p.endsWith('/payments') ? json({ error: { code: 'CONFLICT', message: 'Checkout is closed for this test.', details: {} } }, 400) : json({ ...PAY_FOR, ...w.payFor, ...(p.endsWith('/verify') ? { state: 'PAID' } : {}) });
     if (p.endsWith('/visa-retry')) return json({ ...DOCS, retrying: true });
     if (p.endsWith('/family') || p.endsWith('/keep-together')) return json(bookings[0]);
+    if (p.startsWith('/site-status')) return json(method === 'POST' ? { ...w.status, pause: { ...w.status!.pause, willTellMe: true } } : (w.status ?? { notices: [], pause: null }));
+    if (p === '/me/agreements' || p === '/me/close-account') return json({ ...AGREED, ...w.agreed, ...(p === '/me/close-account' && method === 'POST' ? { closingAskedAt: day(0) } : {}) });
+    if (p === '/me/consents') return json(ME);
+    if (p === '/me/email/start') return json({ resendInSeconds: 60 });
+    if (p === '/me/email/confirm') return json({ ...ME, email: r.request().postDataJSON().email });
+    if (p === '/complaints') return json(method === 'POST' ? { ...COMPLAINT, id: 'k2', number: 'HC-0148', state: 'OPEN', answer: null } : (w.complaints ?? []));
+    if (p.endsWith('/review')) return json({ ...COMPLAINT, state: 'REVIEW', review: { reason: null, askedAt: day(0), answer: null } });
+    if (p.endsWith('/urgent-help')) return json(method === 'POST' ? { ...r.request().postDataJSON(), id: 'u9', takenBy: null, closedAt: null } : { help: w.help ?? null });
+    if (p.endsWith('/waiting-list')) return json(method === 'POST' ? inLine : { waiting: 7 });
+    if (p.endsWith('/upload-url')) return w.upload === 'drop' ? r.abort('connectionfailed') : json({ error: { code: 'FILE_REJECTED', message: 'We couldn’t read that file.', details: {} } }, 400);
     if (p === '/me/two-step') return json({ enabled: !!w.twoStep, recoveryCodesLeft: w.twoStep ? 8 : 0 });
     if (p === '/me/two-step/start') return json({ secret: 'JBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/Hajjly:aisha?secret=JBSWY3DPEHPK3PXP' });
     if (p === '/me/two-step/confirm') return json({ codes: ['K7QM-24XD', 'R9TB-61HW', 'M3VC-85JN', 'X2PF-47GK', 'D8LS-39RQ', 'H5WZ-72TB', 'N4JY-18CV', 'B6GK-53MP'] });
@@ -131,8 +149,11 @@ const choosing = booking({ status: 'TRANSFERRED', plan: plan(6, 3), payments: th
 const cancelled = booking({ status: 'CANCELLED', cancelledAt: day(-1), cancelReason: 'TRAVELLER' });
 const processing = booking({ stage: 'VISA_PROCESSING', nextAction: 'Your visa application is in progress. Nothing to do for now.' });
 const later = { canUpload: false, stage: 'VISA_PROCESSING', history: [{ stage: 'SUBMITTED', at: day(-2), note: null }], groupInviteUrl: 'https://chat.whatsapp.com/x' };
-const past = booking({ stage: 'READY_TO_TRAVEL', cohort: { ...booking().cohort, departureDate: day(-20).slice(0, 10), returnDate: day(-9).slice(0, 10) } });
+const past = booking({ stage: 'READY_TO_TRAVEL', cohort: { ...booking().cohort, departureDate: date(-20), returnDate: date(-9) } });
 
+const inLine = booking({ status: 'PENDING_APPROVAL', application: null, paidAt: null, fullyPaidAt: null, payments: [], plan: plan(1, 0), waiting: { position: 2, of: 7, since: day(-3) } });
+const offered = booking({ ...held, fromWaitingList: true, application: null });
+const refusedCard = booking({ ...paying, lastPayment: { reference: 'HJ-BAD-1', failed: true, amount: ngn(600_000), startedAt: day(0) } });
 const called = booking({ ...paying, status: 'TRANSFERRED', cancelReason: 'COHORT_CANCELLED', move: { ...missed, state: 'CHOOSE', reason: 'COHORT_CANCELLED', missedDate: null, chooseBy: date(6) } });
 const refused = booking({ stage: 'VISA_REFUSED', visaCost: ngn(200_000), nextAction: 'Choose what to do next.' });
 const refusedDocs = { stage: 'VISA_REFUSED', history: [{ stage: 'VISA_REFUSED', at: day(-1), note: 'The photograph didn’t match the passport.' }] };
@@ -194,6 +215,27 @@ const screens: [name: string, path: string, h1: string | RegExp, text: string | 
   ['home-largest', '/bookings', 'Assalamu alaikum, Aisha', 'Next payment', { bookings: [paying], me: account({ language: 'yo', textSize: 'LARGEST', lessData: true }) }],
   ['profile-passport', '/account', 'Your profile', '•••••• 482', { passport: { fullName: 'Aisha Bello', dateOfBirth: '1998-05-12', nationality: 'Nigerian', expiresOn: '2030-03-01', numberEnding: '482' } }],
   ['security', '/account/security', 'Your profile', 'Chrome on Windows', {}],
+  ['waiting', '/bookings', 'You’re on the waiting list', 'You’re second in line', { bookings: [inLine] }],
+  ['seat-came-up', '/bookings', 'A seat has come up', 'It’s yours until', { bookings: [offered] }],
+  ['waiting-closed', '/bookings/b1', 'No seat came up this time', 'You haven’t been charged', { bookings: [booking({ ...inLine, status: 'CANCELLED', cancelReason: 'WAITLIST_CLOSED', waiting: null })] }],
+  ['paused', '/bookings/b1/pay', 'Payments', 'Nobody can lose a seat while payments are paused.', { bookings: [paying], status: PAUSE }],
+  ['paused-held', '/bookings', 'You’re in, Aisha', 'You can’t pay right now', { bookings: [held], status: PAUSE }],
+  ['pay-failed', '/bookings/b1/pay/failed', 'Your payment didn’t go through', 'We haven’t received anything from it.', { bookings: [refusedCard] }],
+  ['cancel-early', '/bookings/b1/cancel', 'Give up your seat?', 'You’d get back', {}],
+  ['cancel-mid', '/bookings/b1/cancel', 'Give up your seat?', 'already paid for most of your trip', { bookings: [booking({ cohort: { ...booking().cohort, departureDate: date(45) }, canMove: false })] }],
+  ['cancel-late', '/bookings/b1/cancel', 'Give up your seat?', 'someone has died', { bookings: [booking({ cohort: { ...booking().cohort, departureDate: date(20) }, canMove: false })] }],
+  ['complaint', '/support/complaint', 'Tell us what went wrong', 'You’re right, and we’ve fixed it.', { complaints: [COMPLAINT] }],
+  ['agreed', '/account/agreed', 'Your profile', 'Payment plan of 2 payments', {}],
+  ['agreed-nothing', '/account/agreed', 'Your profile', 'Close my account', { bookings: [], agreed: { trips: [], hasSeat: false } }],
+  ['change-email', '/account/security/email', 'Change your email', 'Send a code to it', {}],
+  ['help-now', '/bookings/b1/help', 'Get help now', 'Call emergency services, 911', { bookings: [travelling], trip: { room: '204' } }],
+  ['help-sent', '/bookings/b1/help', 'Get help now', 'Musa is looking after this.', { bookings: [travelling], help: { id: 'u1', kind: 'ILL', where: '', wantsWoman: true, askedAt: day(0), takenBy: 'Musa', closedAt: null } }],
+  ['help-too-early', '/bookings/b1/help', 'Get help now', 'It opens the day before you fly.', {}],
+  ['no-payments', '/payments', 'Payments', 'No payments yet', { bookings: [] }],
+  ['no-documents', '/documents', 'Documents', 'No documents to send', { bookings: [held] }],
+  ['no-messages', '/support', 'Messages', 'Make a complaint', { bookings: [] }],
+  ['no-family', '/account/family', 'Your profile', 'grown-up child', { bookings: [] }],
+  ['no-hellos', '/bookings/b1/group', 'Meet your group', 'Nobody’s said hello yet.', { bookings: [processing], group: { hellos: [] } }],
 ];
 
 for (const [name, path, h1, text, world] of screens) {
@@ -224,7 +266,7 @@ test('the menu only offers what a booking has', async ({ page }) => {
   const labels = () => page.getByRole('navigation', { name: 'Dashboard' }).getByRole('link').allInnerTexts();
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, '/bookings', { bookings: [held] });
-  expect(await labels()).toEqual(['Home', 'Messages']);
+  expect(await labels()).toEqual(['Home', 'Payments', 'Documents', 'Messages']);
   await page.unrouteAll();
   await open(page, '/bookings');
   expect(await labels()).toEqual(['Home', 'Payments', 'Documents', 'Trip', 'Messages']);
@@ -311,18 +353,124 @@ test('coming back from Paystack confirms the payment, then shows the trip', asyn
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('My trip');
 });
 
-test('giving up a seat: the refund first, a code if two-step is on, then the seat goes', async ({ page }) => {
+test('giving up a seat: the refund first, a tick and a code if two-step is on, then the seat goes', async ({ page }) => {
   const calls = await open(page, '/bookings/b1', { twoStep: true });
-  await page.getByRole('button', { name: 'See my refund' }).click();
+  await page.getByRole('link', { name: 'See my refund' }).click();
   await expect(page.getByText('₦3,255,000')).toBeVisible();
   await expect(page.getByText('₦12,000, not refunded')).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel my seat' }).click();
+  await page.getByRole('button', { name: 'Give up my seat' }).click();
+  await expect(page.getByText('Tick the box first.')).toBeVisible();
+  await page.getByLabel(/I’ve seen what I’d get back/).check();
+  await page.getByRole('button', { name: 'Give up my seat' }).click();
   await expect(page.getByText('Enter the code from your authenticator app.')).toBeVisible();
   expect(calls).toEqual([]);
   await page.getByLabel('Code from your authenticator app').fill('123456');
-  await page.getByRole('button', { name: 'Cancel my seat' }).click();
+  await page.getByRole('button', { name: 'Give up my seat' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Your refund');
   expect(calls).toEqual([{ method: 'POST', path: '/bookings/b1/cancel-seat', body: { expectedRefundMinor: '325500000', code: '123456' } }]);
+});
+
+test('a full trip: join the waiting list, then leave it after a second question', async ({ page }) => {
+  const calls = await open(page, '/bookings', { bookings: [] });
+  await page.getByRole('button', { name: /Other dates/ }).click();
+  await expect(page.getByText(/7 people are waiting/)).toBeVisible();
+  expect(calls).toEqual([]);
+  await page.unrouteAll();
+  const waiting = await open(page, '/bookings', { bookings: [inLine] });
+  await page.getByRole('button', { name: 'Leave the list' }).click();
+  expect(waiting).toEqual([]);
+  await page.getByRole('button', { name: 'Yes, leave it' }).click();
+  await expect.poll(() => waiting.map((c) => c.path)).toEqual(['/bookings/b1/cancel']);
+});
+
+test('a refused card opens its own page, and another way to pay is passed on', async ({ page }) => {
+  const calls = await open(page, '/bookings/b1/pay?reference=HJ-BAD-1', { bookings: [refusedCard] });
+  await expect(page).toHaveURL(/\/pay\/failed$/);
+  await page.route('**/api/v1/bookings/b1/payments', (r) => { calls.push({ method: 'PAY', path: '', body: r.request().postDataJSON() }); return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'CONFLICT', message: 'Checkout is closed for this test.', details: {} } }) }); });
+  await page.getByRole('button', { name: 'Bank transfer' }).click();
+  await expect(page.getByText('Never pay into a personal account.')).toBeVisible();
+  await page.getByRole('button', { name: 'Pay ₦600,000' }).click();
+  await expect(page.getByText('Checkout is closed for this test.')).toBeVisible();
+  expect(calls.at(-1)).toMatchObject({ body: { pay: 'NEXT', channel: 'bank_transfer' } });
+});
+
+test('while payments are paused there is nothing to press but “email me”', async ({ page }) => {
+  await open(page, '/bookings/b1/pay', { bookings: [paying], status: PAUSE });
+  await expect(page.getByText('Payments are paused while our payment partner fixes a problem.')).toBeVisible();
+  await expect(page.getByText('Our office is closed on Friday.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Pay / })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Email me when I can pay' }).click();
+  await expect(page.getByText('We’ll email you as soon as you can pay.')).toBeVisible();
+});
+
+test('urgent help asked for without internet goes by itself, once', async ({ page, context }) => {
+  const calls = await open(page, '/bookings/b1/help', { bookings: [travelling] });
+  await context.setOffline(true);
+  await expect(page.getByText('You’re offline.')).toBeVisible();
+  await page.getByRole('button', { name: 'I’m ill or hurt' }).click();
+  await page.getByLabel(/Where are you/).fill('Room 204');
+  await page.getByLabel('I’d like to talk to a woman.').check();
+  await page.getByRole('button', { name: 'Ask Hajjly for help' }).click();
+  await expect(page.getByText('Hajjly doesn’t have it yet.')).toBeVisible();
+  expect(calls).toEqual([]);
+  await context.setOffline(false);
+  await expect(page.getByRole('heading', { name: 'We’re on it' })).toBeVisible();
+  expect(calls).toEqual([{ method: 'POST', path: '/bookings/b1/urgent-help', body: { requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/), kind: 'ILL', where: 'Room 204', wantsWoman: true, askedAt: expect.any(String) } }]);
+  expect(await page.evaluate(() => localStorage.getItem('hajjly-urgent'))).toBeNull();
+});
+
+test('changing the email: both addresses match, then a code from the new one', async ({ page }) => {
+  const calls = await open(page, '/account/security');
+  await page.getByRole('link', { name: 'Change my email' }).click();
+  await page.getByLabel('New email').fill('new@hajjly.test');
+  await page.getByLabel('Type it again').fill('nwe@hajjly.test');
+  await page.getByRole('button', { name: 'Send a code to it' }).click();
+  await expect(page.getByText('The two addresses don’t match.')).toBeVisible();
+  await page.getByLabel('Type it again').fill('new@hajjly.test');
+  await page.getByRole('button', { name: 'Send a code to it' }).click();
+  await page.getByLabel('6-digit code').fill('123456');
+  await page.getByRole('button', { name: 'Confirm' }).click();
+  await expect(page.getByRole('heading', { name: 'Your email has changed' })).toBeVisible();
+  expect(calls.map((c) => c.body)).toEqual([{ email: 'new@hajjly.test' }, { email: 'new@hajjly.test', code: '123456' }]);
+});
+
+test('a complaint needs a subject and a story, and an answer can be looked at again', async ({ page }) => {
+  const calls = await open(page, '/support/complaint', { complaints: [COMPLAINT] });
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByText('Pick what it’s about.')).toBeVisible();
+  await page.getByRole('button', { name: 'Someone asked me for money' }).click();
+  await expect(page.getByText('Only an admin will read this.')).toBeVisible();
+  await page.getByLabel('What happened?').fill('A man asked me to pay him.');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByText('HC-0148')).toBeVisible();
+  await page.getByRole('button', { name: 'Not happy with the answer?' }).click();
+  await page.getByRole('button', { name: 'Ask an admin to look again' }).click();
+  await expect(page.getByText('Being looked at again')).toBeVisible();
+  expect(calls.map((c) => [c.path, c.body])).toEqual([['/complaints', { about: 'ASKED_FOR_MONEY', body: 'A man asked me to pay him.', bookingId: 'b1' }], ['/complaints/k1/review', {}]]);
+});
+
+test('agreed: one choice changes at a time, and an account can be closed only without a seat', async ({ page }) => {
+  const calls = await open(page, '/account/agreed');
+  await expect(page.getByText('You can’t close your account while you have a seat.')).toBeVisible();
+  await page.getByRole('switch', { name: 'Use my review on the website' }).click();
+  await expect.poll(() => calls).toEqual([{ method: 'PATCH', path: '/bookings/b1/feedback', body: { mayShare: false } }]);
+  await page.unrouteAll();
+  const closing = await open(page, '/account/agreed', { bookings: [], agreed: { trips: [], hasSeat: false } });
+  await page.getByRole('button', { name: 'Close my account' }).click();
+  await expect.poll(() => closing.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /me/close-account']);
+});
+
+test('an upload that fails says why and what to press', async ({ page }) => {
+  await open(page, '/bookings/b1/documents', { upload: 'drop' });
+  const row = page.getByRole('listitem').filter({ hasText: 'Yellow fever card' });
+  const choose = (name: string, mimeType: string, size = 10) => row.locator('input[type=file]').setInputFiles({ name, mimeType, buffer: Buffer.alloc(size, 1) });
+  await choose('card.txt', 'text/plain');
+  await expect(row.getByText('We can’t open this kind of file.')).toBeVisible();
+  await choose('card.jpg', 'image/jpeg', 11 * 1024 * 1024);
+  await expect(row.getByRole('button', { name: /Make it smaller/ })).toBeVisible();
+  await choose('card.jpg', 'image/jpeg');
+  await expect(row.getByText('The connection dropped.')).toBeVisible();
+  await expect(row.getByRole('button', { name: /Carry on/ })).toBeVisible();
 });
 
 test('two-step sign-in: scan, check a code, save the recovery codes; and sign one device out', async ({ page }) => {

@@ -8,6 +8,7 @@ import { StatusBadge } from '@/components/status-badge';
 import { TextArea } from '@/components/forms/inputs';
 import { api } from '@/lib/api';
 import { formatDate, formatDateTime } from '@/lib/format';
+import { toast } from '@/lib/toast';
 
 type Mode = 'staff' | 'operator';
 
@@ -17,13 +18,11 @@ type Mode = 'staff' | 'operator';
  * role may do; this shows only those actions.
  */
 export function BookingFile({ file, mode, me, onChange }: { file: BookingFileView; mode: Mode; me: MeResponse; onChange: (f: BookingFileView) => void }) {
-  const [error, setError] = useState<string>();
   const run = async (fn: () => Promise<BookingFileView>) => {
-    setError(undefined);
     try {
       onChange(await fn());
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      toast.error(err instanceof Error ? err.message : 'Failed');
     }
   };
   const base = mode === 'staff' ? '/staff' : '/operator';
@@ -61,7 +60,6 @@ export function BookingFile({ file, mode, me, onChange }: { file: BookingFileVie
         </dl>
       </Card>
 
-      {error && <Notice tone="error">{error}</Notice>}
 
       <Card className="flex flex-col gap-4">
         <h2 className="font-sans text-lg font-semibold">Documents</h2>
@@ -69,7 +67,7 @@ export function BookingFile({ file, mode, me, onChange }: { file: BookingFileVie
         <ul className="flex flex-col divide-y divide-ink/10">
           {file.checklist.map((item) => (
             <li key={item.type} className="py-4 first:pt-0 last:pb-0">
-              <DocumentRow item={item} file={file} canReview={mode === 'staff' && !frozen && file.status === 'PAID'} onError={setError} onChange={onChange} />
+              <DocumentRow item={item} file={file} canReview={mode === 'staff' && !frozen && file.status === 'PAID'} onChange={onChange} />
             </li>
           ))}
         </ul>
@@ -102,7 +100,7 @@ export function BookingFile({ file, mode, me, onChange }: { file: BookingFileVie
 const NO_PASSPORT: PassportDetails = { fullName: '', number: '', dateOfBirth: '', nationality: 'Nigerian', expiresOn: '' };
 const PASSPORT_FIELDS = [['fullName', 'Full name', 'text'], ['number', 'Passport number', 'text'], ['dateOfBirth', 'Date of birth', 'date'], ['nationality', 'Nationality', 'text'], ['expiresOn', 'Expires', 'date']] as const;
 
-function DocumentRow({ item, file, canReview, onError, onChange }: { item: ChecklistEntry; file: BookingFileView; canReview: boolean; onError: (e?: string) => void; onChange: (f: BookingFileView) => void }) {
+function DocumentRow({ item, file, canReview, onChange }: { item: ChecklistEntry; file: BookingFileView; canReview: boolean; onChange: (f: BookingFileView) => void }) {
   const [fixing, setFixing] = useState(false);
   const [reason, setReason] = useState('');
   const [passport, setPassport] = useState<PassportDetails>();
@@ -111,23 +109,21 @@ function DocumentRow({ item, file, canReview, onError, onChange }: { item: Check
   const isForm = item.kind === 'FORM';
 
   const open = async () => {
-    onError(undefined);
     try {
       window.open((await api<ViewLink>(`/documents/${doc!.id}/view-url`)).url, '_blank', 'noopener');
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Could not open the file.');
+      toast.error(err instanceof Error ? err.message : 'Could not open the file.');
     }
   };
   const review = async (decision: 'APPROVE' | 'NEEDS_FIXING') => {
     setBusy(true);
-    onError(undefined);
     try {
       onChange(await api<BookingFileView>(`/staff/documents/${doc!.id}/review`, { method: 'POST', body: { decision, reason: decision === 'NEEDS_FIXING' ? reason : undefined, passport: decision === 'APPROVE' ? passport : undefined } }));
       setPassport(undefined);
       setFixing(false);
       setReason('');
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed');
+      toast.error(err instanceof Error ? err.message : 'Failed');
     } finally {
       setBusy(false);
     }

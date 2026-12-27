@@ -11,6 +11,7 @@ import { errorText, Loading, Panel, Pills, SampleNote, Tag } from '@/components/
 import { api } from '@/lib/api';
 import { dayOf } from '@/lib/format';
 import { isFinished, useBookings, useTrip } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 
 export default function SupportNeedsPage() {
   return <Suspense><Needs /></Suspense>;
@@ -46,19 +47,17 @@ function ForSeat({ booking: b }: { booking: BookingView }) {
   const needs = useQuery({ queryKey: key, queryFn: () => api<NeedsView>(`/bookings/${b.id}/needs`), retry: false });
   const info = useTrip(b.id).data?.info;
   const [editing, setEditing] = useState(false);
-  const [error, setError] = useState<string>();
   if (needs.error) return <Notice>{b.traveller.mine ? errorText(needs.error, 'We couldn’t load this. Refresh the page to try again.') : `${b.traveller.name} looks after this now, from their own account.`}</Notice>;
   if (!needs.data) return <Loading />;
   const { needs: n, reply } = needs.data;
   const asked = !!n && (n.support.length > 0 || !!n.about);
 
   const takeBack = async () => {
-    setError(undefined);
     try {
       await api(`/bookings/${b.id}/needs`, { method: 'DELETE' });
       queryClient.setQueryData(key, { needs: null, reply: null });
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     }
   };
   const room = n && [n.shareWith && `Sharing with ${n.shareWith}`, n.lowerFloor && 'A lower floor, or near the lift', n.ownRoom && 'Your own room, with your husband or wife'].filter((x): x is string => !!x);
@@ -75,7 +74,6 @@ function ForSeat({ booking: b }: { booking: BookingView }) {
               <button type="button" className="tp-b tp-pale" onClick={() => setEditing(true)}>Change it</button>
               <button type="button" className="tp-link" onClick={takeBack}>Take it back</button>
             </div>
-            {error && <Notice tone="error">{error}</Notice>}
           </Panel>
         )}
       </div>
@@ -97,7 +95,7 @@ function ForSeat({ booking: b }: { booking: BookingView }) {
         <SampleNote show={info?.sample && info.guides.length > 0} />
         {info && <Guides info={info} />}
         <Panel title="Who sees this">
-          <p>{b.cohort.operatorName}, your guides and Hajjly. It never affects your application, your price or your seat. You can take it back at any time, and we delete it 90 days after the trip.</p>
+          <p>{b.cohort.operatorName}, your guides and Hajjly. You’ll see in your Activity each time someone opens it. It never affects your application, your price or your seat. You can take it back at any time, and we delete it 90 days after the trip.</p>
         </Panel>
       </div>
     </div>
@@ -118,7 +116,7 @@ function NeedsForm({ booking: b, saved, onSaved }: { booking: BookingView; saved
     try {
       onSaved(await api<NeedsView>(`/bookings/${b.id}/needs`, { method: 'PUT', body: { ...form, agreed } satisfies NeedsInput }));
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
       setBusy(false);
     }
   };

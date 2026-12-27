@@ -55,8 +55,8 @@ export class CohortSeats {
   async release(tx: Tx, cohortId: string, opts: { wasPaid: boolean }): Promise<void> {
     const rows = await tx.$queryRaw<{ status: string; seatsTaken: number; capacity: number; open: boolean }[]>`
       UPDATE "Cohort"
-      SET "seatsTaken" = "seatsTaken" - 1,
-          "seatsPaid" = "seatsPaid" - ${opts.wasPaid ? 1 : 0}::int,
+      SET "seatsTaken" = GREATEST(0, "seatsTaken" - 1),
+          "seatsPaid" = GREATEST(0, "seatsPaid" - ${opts.wasPaid ? 1 : 0}::int),
           "updatedAt" = now()
       WHERE id = ${cohortId}::uuid
       RETURNING status, "seatsTaken", capacity, ("paymentDeadline" > now()) AS open`;

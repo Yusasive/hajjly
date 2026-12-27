@@ -1,310 +1,195 @@
 'use client';
 
-import type { ApplicationReviewView, CohortAdminView, OperatorView, QueueRow, RefundView, SupportThreadView } from '@hajjly/shared';
+import type { AdminHomeView } from '@hajjly/shared';
+import { formatMoney } from '@hajjly/shared';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
+import { Facts, Loading, PageHead, Panel, Tag } from '@/components/traveller/ui';
 import { api } from '@/lib/api';
-import { formatDate, money } from '@/lib/format';
+import { formatDate } from '@/lib/format';
+import { useMe } from '@/lib/session';
 
-const PUBLISHED_STATUSES = new Set(['OPEN', 'FULL', 'CONFIRMED', 'DEPARTED']);
-
-function formatMillions(minor: bigint): string {
-  const naira = Number(minor) / 100;
-  if (naira >= 1_000_000) return `₦${(naira / 1_000_000).toFixed(1)}m`;
-  return `₦${Math.round(naira).toLocaleString('en-NG')}`;
-}
+const DIRECTORY: { title: string; links: { href: string; label: string }[] }[] = [
+  {
+    title: 'Money',
+    links: [
+      { href: '/staff/payments', label: 'Payments' },
+      { href: '/staff/refunds', label: 'Refunds' },
+      { href: '/staff/payouts', label: 'Payouts' },
+      { href: '/staff/reconciliation', label: 'Daily check' },
+      { href: '/staff/risk', label: 'Payments at risk' },
+      { href: '/staff/disputes', label: 'Bank disputes' },
+      { href: '/staff/reports', label: 'Reports' },
+    ],
+  },
+  {
+    title: 'Trips',
+    links: [
+      { href: '/staff/cohorts', label: 'All trips' },
+      { href: '/staff/batches', label: 'Batches' },
+      { href: '/staff/proposals', label: 'To check' },
+      { href: '/staff/waiting-lists', label: 'Waiting lists' },
+      { href: '/staff/cohort-types', label: 'Cohorts' },
+      { href: '/staff/cohorts/new', label: 'Create a trip' },
+    ],
+  },
+  {
+    title: 'People',
+    links: [
+      { href: '/staff/travellers', label: 'Travellers' },
+      { href: '/staff/operators', label: 'Operators' },
+      { href: '/staff/team', label: 'Staff' },
+      { href: '/staff/privacy', label: 'Privacy' },
+    ],
+  },
+  {
+    title: 'Words and rules',
+    links: [
+      { href: '/staff/rules', label: 'Rules' },
+      { href: '/staff/templates', label: 'Emails' },
+      { href: '/staff/mail', label: 'Didn’t arrive' },
+      { href: '/staff/answers', label: 'Answer guide' },
+      { href: '/staff/terms', label: 'Terms and agreements' },
+      { href: '/staff/content', label: 'Website and guide' },
+      { href: '/staff/feedback', label: 'Reviews' },
+      { href: '/staff/notices', label: 'Notices and pauses' },
+      { href: '/staff/audit', label: 'Audit log' },
+    ],
+  },
+];
 
 export function AdminPlatformOverview() {
-  const cohortsQuery = useQuery({
-    queryKey: ['staff', 'cohorts'],
-    queryFn: () => api<CohortAdminView[]>('/staff/cohorts'),
+  const me = useMe();
+  const query = useQuery({
+    queryKey: ['staff', 'admin', 'home'],
+    queryFn: () => api<AdminHomeView>('/staff/admin/home'),
     refetchInterval: 60_000,
   });
 
-  const operatorsQuery = useQuery({
-    queryKey: ['staff', 'operators'],
-    queryFn: () => api<OperatorView[]>('/staff/operators'),
-    refetchInterval: 60_000,
-  });
+  if (query.isLoading) return <Loading />;
+  const data = query.data;
+  const firstName = me.data?.firstName || 'Admin';
+  const todayLabel = new Intl.DateTimeFormat('en-NG', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date());
 
-  const queueQuery = useQuery({
-    queryKey: ['staff', 'queue', ''],
-    queryFn: () => api<QueueRow[]>('/staff/queue'),
-    refetchInterval: 60_000,
-  });
-
-  const appsQuery = useQuery({
-    queryKey: ['staff', 'applications', 'PENDING'],
-    queryFn: () => api<ApplicationReviewView[]>('/staff/applications?status=PENDING'),
-    refetchInterval: 60_000,
-  });
-
-  const refundsRequestedQuery = useQuery({
-    queryKey: ['staff', 'refunds', { status: 'REQUESTED' }],
-    queryFn: () => api<RefundView[]>('/staff/refunds?status=REQUESTED'),
-    refetchInterval: 30_000,
-  });
-
-  const refundsFailedQuery = useQuery({
-    queryKey: ['staff', 'refunds', { status: 'FAILED' }],
-    queryFn: () => api<RefundView[]>('/staff/refunds?status=FAILED'),
-    refetchInterval: 30_000,
-  });
-
-  const threadsQuery = useQuery({
-    queryKey: ['staff', 'support', ''],
-    queryFn: () => api<SupportThreadView[]>('/staff/support/threads'),
-    refetchInterval: 30_000,
-  });
-
-  const cohorts = cohortsQuery.data ?? [];
-  const operators = operatorsQuery.data ?? [];
-  const queue = queueQuery.data ?? [];
-  const pendingApps = appsQuery.data ?? [];
-  const openRefunds = [...(refundsRequestedQuery.data ?? []), ...(refundsFailedQuery.data ?? [])];
-  const openThreads = (threadsQuery.data ?? []).filter((t) => t.status !== 'RESOLVED');
-
-  const publishedCohorts = cohorts.filter((c) => PUBLISHED_STATUSES.has(c.status));
-  const draftCohorts = cohorts.filter((c) => c.status === 'DRAFT');
-  const pendingOperators = operators.filter((o) => o.status !== 'ACTIVE');
-  const totalPaid = cohorts.reduce((acc, c) => acc + c.seatsPaid, 0);
-  const totalTaken = cohorts.reduce((acc, c) => acc + c.seatsTaken, 0);
-  const totalCapacity = cohorts.reduce((acc, c) => acc + c.capacity, 0);
-  const totalServiceFeeMinor = cohorts.reduce(
-    (acc, c) => acc + BigInt(c.seatsPaid) * BigInt(c.price.serviceFee.amountMinor),
-    0n,
-  );
-  const needsFixingCount = queue.filter((r) => r.needsFixing.length > 0).length;
-
-  // Chart data points (up to 6 cohorts)
-  const chartCohorts = cohorts.slice(0, 6);
-  const maxSeats = Math.max(10, ...chartCohorts.map((c) => Math.max(c.capacity, c.seatsTaken)));
-  const chartPoints = chartCohorts.map((c, i) => {
-    const x = chartCohorts.length === 1 ? 310 : 55 + (i * 510) / (chartCohorts.length - 1);
-    const y = 174 - (c.seatsPaid / maxSeats) * 146;
-    return { x, y, c };
-  });
-  const polyline = chartPoints.map((p) => `${p.x},${p.y}`).join(' ');
-
-  const reviewQueue = [
-    { href: '/staff/cohorts', label: 'Cohort proposals (drafts)', count: draftCohorts.length },
-    { href: '/staff/operators', label: 'Operator checks', count: pendingOperators.length },
-    { href: '/staff/applications', label: 'Pending applications', count: pendingApps.length },
-    { href: '/staff/refunds', label: 'Refund requests & failures', count: openRefunds.length },
-    { href: '/staff/support', label: 'Active support conversations', count: openThreads.length },
-    { href: '/staff/queue', label: 'Document corrections', count: needsFixingCount },
-  ];
+  if (!data) {
+    return (
+      <div className="tp-page">
+        <PageHead title={`Assalamu alaikum, ${firstName}`}>
+          {todayLabel}. Platform overview is ready.
+        </PageHead>
+      </div>
+    );
+  }
 
   return (
-    <div>
-      {/* Header */}
-      <div className="op-row">
-        <div>
-          <h1>Platform overview</h1>
-          <p className="op-mut">Umrah operations across all licensed partners, cohorts, and queues.</p>
-        </div>
+    <div className="tp-page">
+      <PageHead title={`Assalamu alaikum, ${firstName}`}>
+        {todayLabel}. {data.needsYou.length} {data.needsYou.length === 1 ? 'thing needs' : 'things need'} you across {data.kpis.activeTrips} active departures.
+      </PageHead>
 
-        <div className="op-line">
-          <Link href="/staff/reconciliation" className="op-select font-semibold hover:bg-[#eaf5ef]">
-            Reconciliation
-          </Link>
-          <Link href="/staff/cohorts/new" className="op-primary">
-            ＋ New cohort
-          </Link>
-        </div>
-      </div>
-
-      {/* 4 Platform KPI Cards */}
-      <div className="op-metrics">
-        <Link href="/staff/queue" className="op-card block transition hover:border-[#07644e]/40">
-          <div className="op-row">
-            <span>Paid bookings</span>
-            <span className="op-circle" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87" />
-                <circle cx="9" cy="7" r="4" />
-                <path d="M16 3.2a4 4 0 0 1 0 7.6" />
-              </svg>
-            </span>
-          </div>
-          <div className="op-num">{totalPaid}</div>
-          <p className="op-mut">
-            {totalTaken} seats taken of {totalCapacity} capacity
-          </p>
+      <section aria-label="Hajjly today" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Link href="/staff/cohorts" className="tp-card hb-harbour transition hover:opacity-95">
+          <small className="text-[#d5e1e4]">Seats taken</small>
+          <strong className="tp-big text-[#fcfdfd]">
+            {data.kpis.seatsTaken} of {data.kpis.totalCapacity}
+          </strong>
+          <small className="text-[#d5e1e4]">across {data.kpis.activeTrips} active trips</small>
         </Link>
 
-        <Link href="/staff/reconciliation" className="op-card block transition hover:border-[#07644e]/40">
-          <div className="op-row">
-            <span>Service fee total</span>
-            <span className="op-circle" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path d="M5 3h14v18l-3-2-4 2-4-2-3 2Z" />
-                <path d="M9 8h6m-6 4h6m-6 4h3" />
-              </svg>
-            </span>
-          </div>
-          <div className="op-num">{formatMillions(totalServiceFeeMinor)}</div>
-          <p className="op-mut">Hajjly fee across paid seats</p>
+        <Link href="/staff/reconciliation" className="tp-card transition hover:shadow-[inset_0_0_0_2px_var(--hb-harbour)]">
+          <small className="tp-soft">Paid in yesterday</small>
+          <strong className="tp-big">{formatMoney({ amountMinor: data.kpis.paidYesterdayMinor, currency: 'NGN' })}</strong>
+          <small className="tp-soft">{data.kpis.paidYesterdayCount} payments received</small>
         </Link>
 
-        <Link href="/staff/cohorts" className="op-card block transition hover:border-[#07644e]/40">
-          <div className="op-row">
-            <span>Published cohorts</span>
-            <span className="op-circle" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <rect x="3" y="5" width="18" height="16" rx="2" />
-                <path d="M16 3v4M8 3v4M3 10h18" />
-              </svg>
-            </span>
-          </div>
-          <div className="op-num">{publishedCohorts.length}</div>
-          <p className="op-mut">{cohorts.length} departures in total</p>
+        <Link href="/staff/payouts" className="tp-card transition hover:shadow-[inset_0_0_0_2px_var(--hb-harbour)]">
+          <small className="tp-soft">Ready for operators</small>
+          <strong className="tp-big">{formatMoney({ amountMinor: data.kpis.readyForOperatorsMinor, currency: 'NGN' })}</strong>
+          <small className="tp-soft">{data.kpis.readyForOperatorsSeats} seats paid off recently</small>
         </Link>
 
-        <Link href="/staff/refunds" className="op-card block transition hover:border-[#07644e]/40">
-          <div className="op-row">
-            <span>Open refunds</span>
-            <span className="op-circle" aria-hidden="true">
-              <svg viewBox="0 0 24 24">
-                <path d="M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4Z" />
-                <path d="M15 6v2m0 3v2m0 3v2" />
-              </svg>
-            </span>
-          </div>
-          <div className="op-num">{openRefunds.length}</div>
-          <p className="op-mut">{(refundsFailedQuery.data ?? []).length} failed requiring action</p>
+        <Link href="/staff/reports" className="tp-card transition hover:shadow-[inset_0_0_0_2px_var(--hb-harbour)]">
+          <small className="tp-soft">Seats paid in full</small>
+          <strong className="tp-big">{data.kpis.seatsPaidInFull}</strong>
+          <small className="tp-soft">of {data.kpis.seatsTaken} taken</small>
         </Link>
-      </div>
+      </section>
 
-      {/* Split Row: Chart + Review Queue */}
-      <div className="op-split">
-        <section className="op-card">
-          <div className="op-row">
-            <h2>Paid seats across cohorts</h2>
-            <Link href="/staff/cohorts" className="op-bare">
-              All cohorts →
-            </Link>
-          </div>
-          <div className="op-num">{totalPaid} paid</div>
-          <p className="op-mut">Live paid seat counts across platform departures</p>
-
-          {chartPoints.length > 0 ? (
-            <div className="mt-2 overflow-x-auto">
-              <svg className="op-spark" viewBox="0 0 600 215" role="img" aria-label="Paid seats across cohorts">
-                <defs>
-                  <linearGradient id="adminfill" x2="0" y2="1">
-                    <stop stopColor="#35ac85" stopOpacity="0.28" />
-                    <stop offset="1" stopColor="#35ac85" stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
-                {[0, 1, 2, 3, 4].map((i) => (
-                  <g key={i}>
-                    <path d={`M55 ${174 - i * 36.5}h510`} stroke="#e3ebe8" strokeDasharray="4 4" strokeWidth="1" />
-                    <text x="0" y={179 - i * 36.5} fill="#60736f" fontSize="12">
-                      {Math.round((maxSeats * i) / 4)}
-                    </text>
-                  </g>
-                ))}
-                {chartPoints.length > 1 && (
-                  <>
-                    <polygon points={`55,174 ${polyline} 565,174`} fill="url(#adminfill)" />
-                    <polyline points={polyline} stroke="#08795b" strokeWidth="3" fill="none" />
-                  </>
-                )}
-                {chartPoints.map(({ x, y, c }) => (
-                  <g key={c.id}>
-                    <circle cx={x} cy={y} r="5" fill="#08795b" stroke="#fff" strokeWidth="2">
-                      <title>
-                        {c.title}: {c.seatsPaid} paid / {c.capacity} capacity
-                      </title>
-                    </circle>
-                    <text x={x} y="201" textAnchor="middle" fontSize="11" fill="#56706a">
-                      {c.title.length > 14 ? `${c.title.slice(0, 13)}…` : c.title}
-                    </text>
-                  </g>
-                ))}
-              </svg>
-            </div>
+      <div className="tp-two" style={{ '--l': '1.35fr', '--r': '0.9fr' } as React.CSSProperties}>
+        <Panel title="Needs you">
+          {data.needsYou.length === 0 ? (
+            <p className="tp-soft">Everything is clear right now. Nothing urgent is waiting on you.</p>
           ) : (
-            <p className="op-mut mt-6">Create or publish a cohort to see paid seat trends here.</p>
+            <div className="tp-list">
+              {data.needsYou.map((item) => (
+                <div key={item.id} className={item.urgent ? 'tp-item tp-hot' : 'tp-item'}>
+                  <div>
+                    <strong>{item.title}</strong>
+                    <p className="tp-soft">{item.detail}</p>
+                  </div>
+                  <div className="tp-row">
+                    <Tag tone={item.urgent ? 'warn' : undefined}>{item.badge}</Tag>
+                    <Link href={item.href} className="tp-link">
+                      {item.actionLabel}
+                    </Link>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
-        </section>
+        </Panel>
 
-        <section className="op-card">
-          <h2>Review queue</h2>
-          <div className="mt-2">
-            {reviewQueue.map((item) => (
-              <Link key={item.label} href={item.href} className="op-task">
-                <span className="font-medium text-[#153a30]">{item.label}</span>
-                <span className={`op-badge ${item.count > 0 ? 'op-badge-gold' : ''}`}>{item.count}</span>
-              </Link>
-            ))}
-          </div>
-        </section>
+        <div className="flex flex-col gap-6">
+          <Panel title="Trips to watch">
+            {data.tripsToWatch.length === 0 ? (
+              <p className="tp-soft">Every active trip has met its minimum paid seat count.</p>
+            ) : (
+              <div className="tp-list">
+                {data.tripsToWatch.map((t) => (
+                  <Link key={t.id} href={`/staff/cohorts/${t.id}`} className="tp-item">
+                    <div>
+                      <strong>{t.title}</strong>
+                      <p className="tp-soft">Final payment {formatDate(t.paymentDeadline)}</p>
+                    </div>
+                    <Tag tone="warn">
+                      {t.fullyPaid} / {t.minimumSize}
+                    </Tag>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </Panel>
+
+          <Panel title="The team this week">
+            <Facts
+              rows={[
+                ['Applications on time', `${data.teamThisWeek.appsOnTime[0]} of ${data.teamThisWeek.appsOnTime[1]}`],
+                ['Papers checked on time', `${data.teamThisWeek.papersOnTime[0]} of ${data.teamThisWeek.papersOnTime[1]}`],
+                ['Messages same day', `${data.teamThisWeek.messagesSameDay[0]} of ${data.teamThisWeek.messagesSameDay[1]}`],
+                ['Open complaints', String(data.teamThisWeek.openComplaints)],
+              ]}
+            />
+            <Link href="/staff/team" className="tp-link">
+              See the staff
+            </Link>
+          </Panel>
+        </div>
       </div>
 
-      {/* Cohort Performance Table */}
-      <section className="op-card">
-        <div className="op-row">
-          <h2>Cohort performance</h2>
-          <Link href="/staff/cohorts" className="op-bare">
-            Manage all cohorts →
-          </Link>
-        </div>
-
-        <div className="op-scroll" tabIndex={0}>
-          <table className="op-table">
-            <thead>
-              <tr>
-                <th>Departure</th>
-                <th>Operator</th>
-                <th>Seats taken</th>
-                <th>Paid</th>
-                <th>Total price</th>
-                <th>Status</th>
-                <th>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cohorts.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="text-center text-[#60736f]">
-                    No cohorts yet. Create your first cohort to begin.
-                  </td>
-                </tr>
-              ) : (
-                cohorts.map((c) => {
-                  const pct = Math.min(100, Math.round((c.seatsTaken / Math.max(1, c.capacity)) * 100));
-                  const published = PUBLISHED_STATUSES.has(c.status);
-                  return (
-                    <tr key={c.id}>
-                      <td>
-                        <strong className="block text-[#153a30]">{c.title}</strong>
-                        <span className="text-xs text-[#60736f]">{formatDate(c.departureDate)}</span>
-                      </td>
-                      <td>{c.operatorName}</td>
-                      <td>
-                        {c.seatsTaken} / {c.capacity}
-                        <div className="op-track">
-                          <span style={{ width: `${pct}%` }} />
-                        </div>
-                      </td>
-                      <td>{c.seatsPaid}</td>
-                      <td>{money(c.price.total)}</td>
-                      <td>
-                        <span className={`op-badge ${published ? '' : 'op-badge-gold'}`}>{c.status}</span>
-                      </td>
-                      <td>
-                        <Link href={`/staff/cohorts/${c.id}`} className="op-bare">
-                          Manage
-                        </Link>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+      <section className="flex flex-col gap-4">
+        <h2 className="font-serif text-[21px] font-normal">Everything else</h2>
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {DIRECTORY.map((group) => (
+            <Panel key={group.title} title={group.title}>
+              <div className="flex flex-col gap-1">
+                {group.links.map((l) => (
+                  <Link key={l.href} href={l.href} className="tp-link">
+                    {l.label}
+                  </Link>
+                ))}
+              </div>
+            </Panel>
+          ))}
         </div>
       </section>
     </div>

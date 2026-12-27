@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/console/shell';
 import { PackageForm } from '@/components/forms/package-form';
 import { api } from '@/lib/api';
 import { useIsAdmin } from '@/lib/use-role';
+import { toast } from '@/lib/toast';
 
 export default function StaffPackage() {
   const { id } = useParams<{ id: string }>();
@@ -39,25 +40,23 @@ export default function StaffPackage() {
 
 function ServiceFee({ pkg, readOnly, onSaved }: { pkg: PackageView; readOnly: boolean; onSaved: (v: PackageView) => void }) {
   const [value, setValue] = useState(pkg.serviceFeeMinor === '0' ? '' : minorToNairaInput(pkg.serviceFeeMinor));
-  const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
   return (
     <form
       className="flex flex-wrap items-end gap-4 rounded-2xl bg-sand-100 p-5"
       onSubmit={async (e) => {
         e.preventDefault();
         const minor = parseNairaToMinor(value);
-        if (!minor || minor === '0') return setMsg({ tone: 'error', text: 'Enter the fee in naira, more than zero.' });
+        if (!minor || minor === '0') return toast.error('Enter the fee in naira, more than zero.');
         try {
           onSaved(await api<PackageView>(`/staff/packages/${pkg.id}/service-fee`, { method: 'PATCH', body: { serviceFeeMinor: minor } }));
-          setMsg({ tone: 'success', text: 'Service fee saved.' });
+          toast.success('Service fee saved.');
         } catch (err) {
-          setMsg({ tone: 'error', text: err instanceof Error ? err.message : 'Failed' });
+          toast.error(err instanceof Error ? err.message : 'Failed');
         }
       }}
     >
       <div className="w-60"><Field label="Hajjly service fee (₦)" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} disabled={readOnly} hint="Shown to travellers as its own line." /></div>
       {!readOnly && <Button type="submit">Save fee</Button>}
-      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
     </form>
   );
 }

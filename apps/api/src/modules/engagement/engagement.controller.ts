@@ -1,8 +1,9 @@
-import { Body, Controller, ForbiddenException, Get, Headers, HttpCode, HttpStatus, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, Headers, HttpCode, HttpStatus, Inject, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { CHANNELS, notificationPrefsSchema, updateTemplateSchema, type Channel, type NoticeList, type NotificationPrefs, type TemplatePreview, type TemplateView } from '@hajjly/shared';
 import type { Request } from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { parseTermiiReport, parseWhatsAppStatuses } from '../../integrations/messaging/delivery-reports';
 import { APP_CONFIG, AppConfig } from '../../platform/config/config';
@@ -98,8 +99,15 @@ export class DeliveryWebhooksController {
 
   /** Meta's subscription check: echo the challenge when the verify token matches. */
   @Get('whatsapp')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
   verify(@Query('hub.mode') mode?: string, @Query('hub.verify_token') token?: string, @Query('hub.challenge') challenge?: string): string {
-    if (mode !== 'subscribe' || !this.config.WHATSAPP_VERIFY_TOKEN || token !== this.config.WHATSAPP_VERIFY_TOKEN || !challenge) throw new ForbiddenException();
+    const expected = this.config.WHATSAPP_VERIFY_TOKEN;
+    const validToken =
+      typeof token === 'string' &&
+      typeof expected === 'string' &&
+      Buffer.byteLength(token, 'utf8') === Buffer.byteLength(expected, 'utf8') &&
+      timingSafeEqual(Buffer.from(token, 'utf8'), Buffer.from(expected, 'utf8'));
+    if (mode !== 'subscribe' || !validToken || !challenge) throw new ForbiddenException();
     return challenge;
   }
 

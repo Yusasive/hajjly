@@ -7,10 +7,11 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { errorText, fieldErrors, Loading, PageHead, Panel, Tag } from '@/components/traveller/ui';
-import { api } from '@/lib/api';
+import { api, ApiClientError } from '@/lib/api';
 import { useMe } from '@/lib/session';
 import { messageLink, outstanding, useBookings, useDocuments } from '@/lib/traveller';
-import { uploadDocument, type Progress } from '@/lib/upload';
+import { shrinkPhoto, uploadDocument, type Progress } from '@/lib/upload';
+import { toast } from '@/lib/toast';
 
 /** T-08: what to send, what we have, and what needs fixing. */
 export default function DocumentsPage() {
@@ -60,6 +61,14 @@ export default function DocumentsPage() {
               <li>For your own photograph, stand against a plain white wall. A headscarf is fine as long as your face is clear.</li>
             </ul>
           </Panel>
+          <Panel title="Trouble sending a file?">
+            <ul className="tp-dots">
+              <li>Send a JPEG, PNG or PDF, up to 10 MB.</li>
+              <li>If your connection drops, stay on this page and carry on. It won’t send the finished parts twice.</li>
+              <li>Try again on Wi-Fi.</li>
+            </ul>
+            <p>Still stuck? <Link href={messageLink('documents', id)} className="font-semibold underline">Message us</Link>, so you don’t miss a date.</p>
+          </Panel>
           <DocumentsFor id={id} />
           <Panel title="Who sees these">
             <p>The Hajjly staff who check documents, and your operator for the visa. We record every time someone opens a file, and delete your scans 90 days after you’re home.</p>
@@ -101,14 +110,13 @@ function ItemHeader({ item }: { item: ChecklistEntry }) {
 
 function ConsentCard({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
   const agree = async () => {
     setBusy(true);
     try {
       await api('/me/consents', { method: 'POST', body: { type: 'DOCUMENT_STORAGE', version: CONSENT_VERSIONS.DOCUMENT_STORAGE, granted: true } });
       onDone();
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -116,29 +124,43 @@ function ConsentCard({ onDone }: { onDone: () => void }) {
   return (
     <Panel title="Before you upload">
       <p>We store your passport, photo and health certificates encrypted, show them only to Hajjly staff checking them and to your operator for the visa, and delete them 90 days after your return date. Every time someone opens a file, we record it.</p>
-      {error && <Notice tone="error">{error}</Notice>}
       <Button onClick={agree} loading={busy}>I agree, continue</Button>
     </Panel>
   );
 }
 
+/** A file that didn’t arrive, and what they can do about it. */
+interface Stuck { text: string; yes?: string; file?: File; shrink?: boolean }
+
 function UploadItem({ item, bookingId, editable, retrying, onDone }: { item: ChecklistEntry; bookingId: string; editable: boolean; retrying: boolean; onDone: (v: TravellerDocumentsView) => void }) {
   const [progress, setProgress] = useState<Progress>();
-  const [error, setError] = useState<string>();
+  const [stuck, setStuck] = useState<Stuck>();
   const doc = item.document;
   const canReplace = editable && (doc?.status !== 'APPROVED' || retrying);
 
   const pick = async (file: File | undefined) => {
     if (!file) return;
-    setError(undefined);
-    if (!(DOCUMENT_MIME_TYPES as readonly string[]).includes(file.type)) return setError('Choose a JPEG, PNG or PDF file.');
-    if (file.size > MAX_DOCUMENT_BYTES) return setError('That file is over 10 MB. Try a smaller scan or photo.');
+    setStuck(undefined);
+    if (!(DOCUMENT_MIME_TYPES as readonly string[]).includes(file.type)) return setStuck({ text: 'We can’t open this kind of file. Try a photo or a PDF.' });
+    if (file.size > MAX_DOCUMENT_BYTES) return setStuck(file.type.startsWith('image/') ? { text: 'It’s too big to send: the limit is 10 MB.', yes: 'Make it smaller', file, shrink: true } : { text: 'It’s too big to send: the limit is 10 MB. Try a photo of the page instead.' });
+    let sent = 0;
     try {
-      onDone(await uploadDocument(bookingId, item.type, file, setProgress));
+      onDone(await uploadDocument(bookingId, item.type, file, (p) => { sent = Math.round((p.sentBytes / p.totalBytes) * 100); setProgress(p); }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed.');
+      // Hajjly gave a reason: show it. Anything else is the connection, and the file is still here.
+      if (err instanceof ApiClientError && err.status) setStuck({ text: err.message });
+      else setStuck({ text: `${sent > 0 && sent < 100 ? `Stopped at ${sent}%. ` : ''}The connection dropped.`, yes: 'Carry on', file });
     } finally {
       setProgress(undefined);
+    }
+  };
+  const carryOn = async () => {
+    if (!stuck?.file) return;
+    if (!stuck.shrink) return pick(stuck.file);
+    try {
+      await pick(await shrinkPhoto(stuck.file));
+    } catch {
+      setStuck({ text: 'We couldn’t make it smaller. Take the photo again, or choose another.' });
     }
   };
 
@@ -146,7 +168,7 @@ function UploadItem({ item, bookingId, editable, retrying, onDone }: { item: Che
     try {
       window.open((await api<ViewLink>(`/documents/${doc!.id}/view-url`)).url, '_blank', 'noopener');
     } catch (err) {
-      setError(errorText(err, 'We couldn’t open the file.'));
+      toast.error(errorText(err, 'We couldn’t open the file.'));
     }
   };
 
@@ -170,11 +192,17 @@ function UploadItem({ item, bookingId, editable, retrying, onDone }: { item: Che
           </p>
         </div>
       )}
-      {error && <div className="tp-full"><Notice tone="error">{error}</Notice></div>}
+      {stuck && !progress && (
+        <div className="tp-full ui-rise flex flex-col gap-3" role="alert">
+          <p className="tp-error">{stuck.text}</p>
+          {stuck.yes === 'Carry on' && <p className="tp-soft">We’ve kept your file while this page is open. It carries on from where it stopped.</p>}
+          {stuck.yes && <button type="button" className="tp-b tp-dark" aria-label={`${stuck.yes}: ${item.label}`} onClick={() => void carryOn()}>{stuck.yes}</button>}
+        </div>
+      )}
       {canReplace && !progress && (
-        <label className={`tp-file ${doc && doc.status !== 'NEEDS_FIXING' ? 'tp-link' : 'tp-b tp-dark'}`}>
-          {doc ? 'Send a new copy' : 'Add it'}
-          <input type="file" aria-label={`${doc ? 'Send a new copy' : 'Add it'}: ${item.label}`} accept={DOCUMENT_MIME_TYPES.join(',')} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ''; }} />
+        <label className={`tp-file ${(doc && doc.status !== 'NEEDS_FIXING') || stuck?.yes ? 'tp-link' : 'tp-b tp-dark'}`}>
+          {stuck ? 'Choose another' : doc ? 'Send a new copy' : 'Add it'}
+          <input type="file" aria-label={`${stuck ? 'Choose another' : doc ? 'Send a new copy' : 'Add it'}: ${item.label}`} accept={DOCUMENT_MIME_TYPES.join(',')} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ''; }} />
         </label>
       )}
     </>
@@ -190,7 +218,6 @@ function NextOfKinItem({ item, saved, bookingId, editable, onSaved }: { item: Ch
   // Starts from their profile, so nobody types it twice.
   const [value, setValue] = useState<NextOfKin>(saved ?? (own && me?.nextOfKin ? { ...EMPTY, ...me.nextOfKin } : EMPTY));
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const locked = !editable || item.document?.status === 'APPROVED';
 
@@ -198,14 +225,13 @@ function NextOfKinItem({ item, saved, bookingId, editable, onSaved }: { item: Ch
     e.preventDefault();
     setBusy(true);
     setErrors({});
-    setError(undefined);
     try {
       onSaved(await api<TravellerDocumentsView>(`/bookings/${bookingId}/next-of-kin`, { method: 'PUT', body: { ...value, email: value.email || undefined, address: value.address || undefined } }));
       setEditing(false);
     } catch (err) {
       const fields = fieldErrors(err);
       if (fields) setErrors(fields);
-      else setError(errorText(err));
+      else toast.error(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -230,7 +256,6 @@ function NextOfKinItem({ item, saved, bookingId, editable, onSaved }: { item: Ch
           {field('phone', 'Phone', { type: 'tel', inputMode: 'tel', placeholder: '+234 803 000 0000', required: true })}
           {field('email', 'Email (optional)', { type: 'email' })}
           <div className="sm:col-span-2">{field('address', 'Address (optional)')}</div>
-          {error && <div className="sm:col-span-2"><Notice tone="error">{error}</Notice></div>}
           <Button type="submit" loading={busy} className="tp-dark">Save next of kin</Button>
         </form>
       )}

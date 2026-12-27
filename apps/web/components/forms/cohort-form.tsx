@@ -3,11 +3,11 @@
 import { COMMUNITY_TAGS, type BatchView, type CohortAdminView, type PackageView } from '@hajjly/shared';
 import { Button, Field, Notice } from '@hajjly/ui';
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { api } from '@/lib/api';
 import { applyServerErrors } from '@/lib/form-errors';
 import { COMMUNITY_LABELS, isoToLocal, localToIso, longDate, monthName } from '@/lib/format';
+import { toast } from '@/lib/toast';
 import { Select } from './inputs';
 
 interface FormValues {
@@ -31,7 +31,6 @@ const FIELDS = ['batchId', 'packageId', 'title', 'communityTag', 'access', 'depa
 
 /** O-03 proposal and A-02 create/edit. Times are entered in the browser's local time. */
 export function CohortForm({ packages, initial, submitLabel, onSubmit }: { packages: PackageView[]; initial?: CohortAdminView; submitLabel: string; onSubmit: (body: CohortBody) => Promise<void> }) {
-  const [error, setError] = useState<string>();
   const batches = useQuery({ queryKey: ['batches'], queryFn: () => api<BatchView[]>('/batches') });
   const form = useForm<FormValues>({
     defaultValues: {
@@ -55,7 +54,6 @@ export function CohortForm({ packages, initial, submitLabel, onSubmit }: { packa
   const err = (k: keyof FormValues) => form.formState.errors[k]?.message;
 
   const submit = form.handleSubmit(async (v) => {
-    setError(undefined);
     try {
       await onSubmit({
         ...v,
@@ -67,7 +65,7 @@ export function CohortForm({ packages, initial, submitLabel, onSubmit }: { packa
         paymentDeadline: v.batchId ? undefined : localToIso(v.paymentDeadline),
       });
     } catch (e) {
-      setError(applyServerErrors(e, form.setError, FIELDS));
+      toast.error(applyServerErrors(e, form.setError, FIELDS));
     }
   });
 
@@ -102,7 +100,6 @@ export function CohortForm({ packages, initial, submitLabel, onSubmit }: { packa
         {!batchId && <Field label="Payment deadline" type="datetime-local" error={err('paymentDeadline')} {...form.register('paymentDeadline', { validate: (v, all) => !!all.batchId || !!v || 'Required' })} />}
         {access === 'APPLICATION' && <Field label="Application deadline" type="datetime-local" error={err('applicationDeadline')} {...form.register('applicationDeadline', { required: 'Required for community cohorts' })} />}
       </div>
-      {error && <Notice tone="error">{error}</Notice>}
       <Button type="submit" loading={form.formState.isSubmitting}>{submitLabel}</Button>
     </form>
   );

@@ -5,7 +5,7 @@ import { Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { NotificationSettings } from '@/components/notification-settings';
-import { Loading, PageHead, Panel, Tag } from '@/components/traveller/ui';
+import { Loading, PageHead, Tag } from '@/components/traveller/ui';
 import { api } from '@/lib/api';
 import { dayOf } from '@/lib/format';
 
@@ -34,12 +34,12 @@ export default function NotificationsPage() {
       <div className="tp-two" style={{ '--l': '1.45fr' } as React.CSSProperties}>
         <section className="tp-card">
           <div className="tp-row justify-between">
-            <h2>{unread ? `${unread} new` : items.length ? 'You’re all caught up' : 'Nothing yet'}</h2>
+            <h2>{unread ? `${unread} new` : 'You’re all caught up'}</h2>
             {unread > 0 && <button type="button" className="tp-link" onClick={() => void mark().catch(() => undefined)}>Mark all as read</button>}
           </div>
           {inbox.isLoading && <Loading />}
           {inbox.error && <Notice tone="error">We couldn’t load your notifications. Refresh the page to try again.</Notice>}
-          {inbox.data && items.length === 0 && <p>News about your booking, documents and visa will show here.</p>}
+          {inbox.data && items.length === 0 && <p>News about your booking, documents and visa comes by email, and we keep a copy here.</p>}
           {byDay(items).map(([day, notices]) => (
             <div key={day} className="flex flex-col gap-3">
               <h3>{day}</h3>

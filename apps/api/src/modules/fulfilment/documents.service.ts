@@ -252,8 +252,25 @@ export class DocumentsService {
     }
 
     const staff = user.role === 'AGENT' || user.role === 'ADMIN';
+    let breakGlassGrantId: string | null = null;
+    if (user.role === 'ADMIN') {
+      const grant = await this.prisma.breakGlassGrant.findFirst({
+        where: { adminId: user.id, bookingId: doc.bookingId, expiresAt: { gt: new Date() } },
+        orderBy: { expiresAt: 'desc' },
+        select: { id: true },
+      });
+      breakGlassGrantId = grant?.id ?? null;
+      if (['CANCELLED', 'COMPLETED'].includes(booking.status) && !breakGlassGrantId) {
+        throw ApiError.forbidden('Viewing documents on a closed booking requires an active 15-minute break-glass grant.');
+      }
+    }
     await this.prisma.$transaction(async (tx) => {
-      await this.audit.record(tx, { action: 'DOCUMENT_VIEWED', entityType: 'Document', entityId: doc.id, after: { bookingId: doc.bookingId, type: doc.type, viewerRole: user.role } });
+      await this.audit.record(tx, {
+        action: 'DOCUMENT_VIEWED',
+        entityType: 'Document',
+        entityId: doc.id,
+        after: { bookingId: doc.bookingId, type: doc.type, viewerRole: user.role, ...(breakGlassGrantId ? { breakGlassGrantId } : {}) },
+      });
       if (staff && doc.status === 'RECEIVED' && !doc.supersededAt) {
         await this.states.transition(tx, doc.id, 'UNDER_REVIEW');
         await this.startReview(tx, booking.id, user);

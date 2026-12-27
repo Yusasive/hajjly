@@ -14,6 +14,7 @@ export const LISTED_COHORT_STATUSES: readonly CohortStatus[] = ['OPEN', 'FULL'];
 // inside .partial(), which would silently overwrite fields on every edit.
 const cohortFields = {
   title: z.string().trim().min(5).max(120),
+  originCity: z.string().trim().max(80).optional(),
   /** OPEN (or omitted) means an Open community cohort. */
   communityTag: z.enum(COMMUNITY_TAGS).optional(),
   access: z.enum(['OPEN', 'APPLICATION']),
@@ -127,6 +128,7 @@ export interface SeatCount {
 export interface CohortAdminView extends CohortSummary {
   packageId: string;
   operatorId: string;
+  originCity: string | null;
   minimumSize: number;
   seatsTaken: number;
   seatsPaid: number;

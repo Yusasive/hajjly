@@ -84,6 +84,15 @@ const schema = z
     if (live && !env.COOKIE_DOMAIN) {
       ctx.addIssue({ code: 'custom', path: ['COOKIE_DOMAIN'], message: 'required in staging and production (e.g. .hajjly.com)' });
     }
+    if (live && /change-me/i.test(env.JWT_ACCESS_SECRET)) {
+      ctx.addIssue({ code: 'custom', path: ['JWT_ACCESS_SECRET'], message: 'must not use a placeholder secret in staging or production' });
+    }
+    if (live && /change-me/i.test(env.OTP_PEPPER)) {
+      ctx.addIssue({ code: 'custom', path: ['OTP_PEPPER'], message: 'must not use a placeholder pepper in staging or production' });
+    }
+    if (live && env.FIELD_ENCRYPTION_KEYS.split(',').some((entry) => entry.split(':')[1] === 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')) {
+      ctx.addIssue({ code: 'custom', path: ['FIELD_ENCRYPTION_KEYS'], message: 'must not use an all-zero encryption key in staging or production' });
+    }
   });
 
 export type AppConfig = z.infer<typeof schema> & {

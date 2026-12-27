@@ -1,10 +1,9 @@
 'use client';
 
 import type { NotificationPrefs, OptionalChannel } from '@hajjly/shared';
-import { Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
 import { api } from '@/lib/api';
+import { toast } from '@/lib/toast';
 import { errorText, Panel } from './traveller/ui';
 
 const CHANNEL_LABELS: Record<OptionalChannel, string> = { EMAIL: 'Email', SMS: 'SMS', WHATSAPP: 'WhatsApp' };
@@ -13,16 +12,14 @@ const CHANNEL_LABELS: Record<OptionalChannel, string> = { EMAIL: 'Email', SMS: '
 export function NotificationSettings() {
   const queryClient = useQueryClient();
   const prefs = useQuery({ queryKey: ['notification-prefs'], queryFn: () => api<NotificationPrefs>('/notifications/preferences') });
-  const [error, setError] = useState<string>();
   const data = prefs.data;
   if (!data?.channels) return null;
   const toggle = async (c: OptionalChannel, on: boolean) => {
-    setError(undefined);
     const channels = on ? [...data.channels, c] : data.channels.filter((x) => x !== c);
     try {
       queryClient.setQueryData(['notification-prefs'], await api<NotificationPrefs>('/notifications/preferences', { method: 'PATCH', body: { channels } }));
     } catch (err) {
-      setError(errorText(err, 'We couldn’t save that. Try again.'));
+      toast.error(errorText(err, 'We couldn’t save that. Try again.'));
     }
   };
   return (
@@ -46,7 +43,6 @@ export function NotificationSettings() {
           })}
         </ul>
       </div>
-      {error && <Notice tone="error">{error}</Notice>}
     </Panel>
   );
 }

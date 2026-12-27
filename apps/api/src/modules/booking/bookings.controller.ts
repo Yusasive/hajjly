@@ -16,6 +16,7 @@ import {
   type DecisionResult,
   type MoveOption,
   type TimeRequestView,
+  type WaitingCount,
 } from '@hajjly/shared';
 import { z } from 'zod';
 import { ZodPipe } from '../../platform/http/zod.pipe';
@@ -25,6 +26,7 @@ import { BookingsService } from './bookings.service';
 import { FamilyService } from './family.service';
 import { MovesService } from './moves.service';
 import { PlansService } from './plans.service';
+import { WaitingListService } from './waiting-list.service';
 
 /** T-05, T-06: traveller reservations, applications and bookings. */
 @Roles('TRAVELLER')
@@ -35,11 +37,23 @@ export class TravellerBookingsController {
     private readonly plans: PlansService,
     private readonly moves: MovesService,
     private readonly family: FamilyService,
+    private readonly waitingList: WaitingListService,
   ) {}
 
   @Post('cohorts/:id/reservations')
   reserve(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) cohortId: string): Promise<BookingView> {
     return this.bookings.reserve(user.id, cohortId);
+  }
+
+  @Get('cohorts/:id/waiting-list')
+  waiting(@Param('id', ParseUUIDPipe) cohortId: string): Promise<WaitingCount> {
+    return this.waitingList.count(cohortId);
+  }
+
+  /** Joining a full trip's list. Leaving it is cancelling the booking. */
+  @Post('cohorts/:id/waiting-list')
+  joinWaitingList(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) cohortId: string): Promise<BookingView> {
+    return this.waitingList.join(user.id, cohortId);
   }
 
   @Post('cohorts/:id/applications')

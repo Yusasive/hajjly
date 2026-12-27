@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma, type Payment, type PaymentLink } from '@prisma/client';
-import { transactionCharge, type PaymentStart, type RefundCalculation } from '@hajjly/shared';
+import { transactionCharge, type PayChannel, type PaymentStart, type RefundCalculation } from '@hajjly/shared';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { APP_CONFIG, AppConfig } from '../../platform/config/config';
 import { AuditService } from '../../platform/audit/audit.service';
@@ -8,8 +8,10 @@ import { ApiError } from '../../platform/http/api-error';
 import { OutboxService } from '../../platform/outbox/outbox.service';
 import { PrismaService, type Tx } from '../../platform/prisma/prisma.service';
 import { PAYMENT_PROVIDER, ProviderError, type PaymentProvider, type VerifiedPayment } from '../../integrations/payments/payment.provider';
+import { MALWARE_SCANNER, type MalwareScanner } from '../../integrations/scanning/malware-scanner';
 import { FILE_STORAGE, type FileStorage } from '../../integrations/storage/file-storage';
-import { actsFor, BookingsService } from '../booking';
+import { sniffMime, stripMetadata } from '../../platform/files/file-sanitiser';
+import { actsFor, BookingsService, PausesService } from '../booking';
 import { PaymentStateMachine } from './payment.state-machine';
 
 /** TRD 6.3: no new checkout when less than this is left on the hold. */
@@ -30,11 +32,13 @@ export class PaymentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly bookings: BookingsService,
+    private readonly pauses: PausesService,
     private readonly states: PaymentStateMachine,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     @Inject(FILE_STORAGE) private readonly files: FileStorage,
+    @Inject(MALWARE_SCANNER) private readonly scanner: MalwareScanner,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {}
 
@@ -44,9 +48,9 @@ export class PaymentsService {
    * Starts a Paystack checkout for the next payment on the plan, or everything left. The provider's
    * charge goes on top at cost, so the seat payment arrives whole. Idempotency is enforced by the controller.
    */
-  async initiate(userId: string, bookingId: string, emailFromBody?: string, pay: 'NEXT' | 'ALL' = 'NEXT', now = new Date()): Promise<PaymentStart> {
+  async initiate(userId: string, bookingId: string, emailFromBody?: string, pay: 'NEXT' | 'ALL' = 'NEXT', channel?: PayChannel, now = new Date()): Promise<PaymentStart> {
     const b = await this.bookings.forPayment(userId, bookingId);
-    return this.start(b, { email: b.payerEmail ?? emailFromBody, pay, returnPath: `/bookings/${b.id}${b.status === 'PAID' ? '/pay' : ''}` }, now);
+    return this.start(b, { email: b.payerEmail ?? emailFromBody, pay, channel, returnPath: `/bookings/${b.id}${b.status === 'PAID' ? '/pay' : ''}` }, now);
   }
 
   /** Family or friends pay one date through a link, without an account (see PaymentLinksService). */
@@ -57,9 +61,10 @@ export class PaymentsService {
 
   private async start(
     b: Awaited<ReturnType<BookingsService['forPaymentLink']>>,
-    { email, pay, returnPath, link }: { email?: string; pay: 'NEXT' | 'ALL' | { instalmentId: string }; returnPath: string; link?: { id: string; payerName: string } },
+    { email, pay, channel, returnPath, link }: { email?: string; pay: 'NEXT' | 'ALL' | { instalmentId: string }; channel?: PayChannel; returnPath: string; link?: { id: string; payerName: string } },
     now: Date,
   ): Promise<PaymentStart> {
+    await this.pauses.assertPayable();
     if (b.status !== 'HELD' && b.status !== 'PAID') throw new ApiError('CONFLICT', 'There is no seat to pay for on this booking.', HttpStatus.CONFLICT, { status: b.status });
     if (b.operatorDecision === 'REJECTED') throw new ApiError('CONFLICT', 'Your operator could not accept this booking, so there is nothing more to pay.', HttpStatus.CONFLICT);
     if (b.status === 'PAID' && b.fullyPaidAt) throw new ApiError('CONFLICT', 'Your seat is fully paid.', HttpStatus.CONFLICT);
@@ -67,8 +72,12 @@ export class PaymentsService {
     if (b.status === 'HELD' && (!b.holdExpiresAt || b.holdExpiresAt.getTime() - now.getTime() < MIN_PAYMENT_WINDOW_MS)) {
       throw new ApiError('PAYMENT_WINDOW_TOO_SHORT', 'Your hold ends in less than 10 minutes, which is not enough time to pay safely.', HttpStatus.CONFLICT, { holdExpiresAt: b.holdExpiresAt?.toISOString() });
     }
-    const subaccount = b.cohort.package.operator.paystackSubaccount;
+    const operator = b.cohort.package.operator;
+    const subaccount = operator.paystackSubaccount;
     if (!subaccount) throw new ApiError('PAYMENTS_UNAVAILABLE', 'This operator cannot take payments yet. Please contact support.', HttpStatus.SERVICE_UNAVAILABLE);
+    if (operator.payoutsPausedAt || operator.pendingBank !== null) {
+      throw new ApiError('PAYMENTS_UNAVAILABLE', 'Payments to this operator are temporarily paused while Hajjly completes a verification check. Please try again later.', HttpStatus.SERVICE_UNAVAILABLE);
+    }
     if (!email) {
       throw new ApiError('VALIDATION_FAILED', 'Add an email address for your receipt.', HttpStatus.BAD_REQUEST, { fields: { email: ['Paystack needs an email address for your receipt.'] } });
     }
@@ -109,6 +118,7 @@ export class PaymentsService {
         hajjlyFeeMinor: payment.hajjlyFeeMinor! + (this.config.PAYSTACK_FEE_BEARER === 'account' ? payment.chargeMinor : 0n),
         feeBearer: this.config.PAYSTACK_FEE_BEARER,
         callbackUrl: `${this.config.WEB_ORIGIN}${returnPath}`,
+        channels: channel ? [channel] : undefined,
         metadata: { bookingId: b.id, bookingReference: b.reference, cohortId: b.cohortId },
       });
       return { authorizationUrl: res.authorizationUrl, reference: res.providerReference };
@@ -211,10 +221,38 @@ export class PaymentsService {
     const ext = PROOF_TYPES[proof.mimetype];
     if (!ext) throw new ApiError('VALIDATION_FAILED', 'Proof must be a PDF, JPEG or PNG.', HttpStatus.BAD_REQUEST, { fields: { proof: ['PDF, JPEG or PNG only'] } });
 
+    const realMime = sniffMime(proof.buffer);
+    if (!realMime || realMime !== proof.mimetype) {
+      throw new ApiError('VALIDATION_FAILED', 'The proof file content does not match a valid PDF, JPEG or PNG.', HttpStatus.BAD_REQUEST, { fields: { proof: ['File content must be a valid PDF, JPEG or PNG'] } });
+    }
+    let cleanBuffer: Buffer;
+    try {
+      cleanBuffer = stripMetadata(proof.buffer, realMime).data;
+    } catch {
+      throw new ApiError('VALIDATION_FAILED', 'The proof image appears corrupted. Please upload a clean copy.', HttpStatus.BAD_REQUEST, { fields: { proof: ['Malformed image file'] } });
+    }
+    const scan = await this.scanner.scan(cleanBuffer);
+    if (!scan.clean) {
+      throw new ApiError('VALIDATION_FAILED', 'The proof file failed our safety scan. Please upload a different copy.', HttpStatus.UNPROCESSABLE_ENTITY, { fields: { proof: ['File failed security scan'] } });
+    }
+
     const amount = BigInt(input.amountMinor);
+    const trimmedRef = input.bankReference.trim();
     const check = async (tx: Tx) => {
       const booking = await this.bookings.lockForPayment(tx, bookingId);
       if (booking.status !== 'HELD' && booking.status !== 'PAID') throw new ApiError('CONFLICT', 'Offline payments can be recorded for held or confirmed seats only.', HttpStatus.CONFLICT, { status: booking.status });
+      const duplicateRef = await tx.payment.findFirst({
+        where: {
+          bookingId,
+          method: 'OFFLINE_TRANSFER',
+          status: 'SUCCESS',
+          rawProviderData: { path: ['bankReference'], equals: trimmedRef },
+        },
+        select: { id: true },
+      });
+      if (duplicateRef) {
+        throw new ApiError('CONFLICT', 'An offline payment with this bank reference has already been recorded for this booking.', HttpStatus.CONFLICT);
+      }
       const options = [await this.bookings.amountDue(tx, booking, 'NEXT'), await this.bookings.amountDue(tx, booking, 'ALL')];
       if (!options[0]) throw new ApiError('CONFLICT', 'This seat is fully paid.', HttpStatus.CONFLICT);
       const due = options.find((o) => o?.amountMinor === amount);
@@ -227,7 +265,7 @@ export class PaymentsService {
     await this.prisma.$transaction(check); // before storing the proof
 
     const proofKey = `payment-proofs/${bookingId}/${randomUUID()}.${ext}`;
-    await this.files.put('documents', proofKey, proof.buffer, proof.mimetype);
+    await this.files.put('documents', proofKey, cleanBuffer, realMime);
 
     return this.prisma.$transaction(async (tx) => {
       const { booking, due } = await check(tx);

@@ -9,6 +9,7 @@ import { ConfirmAction, errorText, fieldErrors, Loading, Panel, Pills, Tag } fro
 import { api } from '@/lib/api';
 import { dayAndTime, longDate, naira } from '@/lib/format';
 import { isFinished, isPaidUp, messageLink, mustChoose, mustConfirm, nextPayment, outstanding, useBookings, useDocuments, visaRefused } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 
 const relationText = (b: BookingView) => (b.traveller.mine ? 'You' : !b.traveller.relation || b.traveller.relation === 'Other' ? 'Family' : `Your ${b.traveller.relation.split(',')[0]!.toLowerCase()}`);
 
@@ -24,7 +25,7 @@ export default function FamilyPage() {
     <div className="tp-two" style={{ '--l': '1.25fr' } as React.CSSProperties}>
       <div>
         <Panel title="Seats you look after">
-          {seats.length === 0 ? <p>You don’t have a seat yet. Once yours is confirmed, you can add your family here.</p> : <ul className="tp-list">{seats.map((b) => <Seat key={b.id} booking={b} />)}</ul>}
+          {seats.length === 0 ? <><p>You can book for a parent, husband, wife or grown-up child, once your own seat is confirmed.</p><Link href="/bookings" className="tp-b tp-pale">Choose a trip</Link></> : <ul className="tp-list">{seats.map((b) => <Seat key={b.id} booking={b} />)}</ul>}
         </Panel>
         {own && family && <KeepTogether booking={own} />}
       </div>
@@ -54,7 +55,6 @@ function state(b: BookingView): [string, 'good' | 'warn' | undefined, string] {
 
 function Seat({ booking: b }: { booking: BookingView }) {
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string>();
   const [tag, tone, text] = state(b);
   const paid = b.status === 'PAID';
   const remove = async () => {
@@ -62,7 +62,7 @@ function Seat({ booking: b }: { booking: BookingView }) {
       await api(`/bookings/${b.id}/cancel`, { method: 'POST', body: {} });
       await queryClient.invalidateQueries({ queryKey: ['bookings'] });
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     }
   };
   return (
@@ -81,7 +81,6 @@ function Seat({ booking: b }: { booking: BookingView }) {
           ) : b.status !== 'PENDING_APPROVAL' && <Link href={`/bookings/${b.id}`} className="tp-b" aria-label={`Open ${b.traveller.name}’s seat`}>{b.status === 'HELD' ? 'Pay now' : 'Open'}</Link>}
           {!b.traveller.mine && !paid && !mustChoose(b) && <ConfirmAction label="Remove" question={`Take back the seat for ${b.traveller.name}?`} yes="Yes, remove" no="Keep it" onConfirm={remove} />}
         </div>
-        {error && <Notice tone="error">{error}</Notice>}
       </div>
     </li>
   );
@@ -96,14 +95,12 @@ function Papers({ id }: { id: string }) {
 
 function KeepTogether({ booking: b }: { booking: BookingView }) {
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string>();
   const set = async (keepTogether: boolean) => {
-    setError(undefined);
     try {
       await api(`/bookings/${b.id}/keep-together`, { method: 'PUT', body: { keepTogether } });
       await queryClient.invalidateQueries({ queryKey: ['bookings'] });
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     }
   };
   return (
@@ -111,7 +108,6 @@ function KeepTogether({ booking: b }: { booking: BookingView }) {
       <p>Each seat has its own payments, so one missed payment only moves that seat. Do you want to stay together?</p>
       <Pills label="Stay together" options={[[true, 'Tell me straight away'], [false, 'No, keep us separate']] as const} on={(v) => v === b.keepTogether} onPick={(v) => void set(v)} />
       <p aria-live="polite">{b.keepTogether ? 'If one seat moves, we’ll email you, so you can move the others to the same trip if you want to. Nobody else’s seat moves by itself.' : 'If one seat moves, the others stay in this batch, and we won’t write to you about staying together.'}</p>
-      {error && <Notice tone="error">{error}</Notice>}
     </Panel>
   );
 }
@@ -142,7 +138,7 @@ function AddSomeone({ booking: b }: { booking: BookingView }) {
     } catch (err) {
       const fields = fieldErrors(err);
       if (fields) setErrors(fields);
-      else setError(errorText(err));
+      else toast.error(errorText(err));
     } finally {
       setBusy(false);
     }

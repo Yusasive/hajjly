@@ -47,9 +47,9 @@ export class SupportService {
     return this.views(rows, false);
   }
 
-  /** Another traveller's thread is "not found". */
+  /** Another traveller's thread is "not found". Internal team notes are never shown to travellers. */
   async getForTraveller(userId: string, id: string): Promise<SupportThreadView> {
-    const t = await this.prisma.supportThread.findFirst({ where: { id, userId }, include: { user: true, messages: { orderBy: { createdAt: 'asc' } } } });
+    const t = await this.prisma.supportThread.findFirst({ where: { id, userId }, include: { user: true, messages: { where: { internal: false }, orderBy: { createdAt: 'asc' } } } });
     if (!t) throw ApiError.notFound('Thread not found.');
     return (await this.views([t], true))[0]!;
   }
@@ -63,6 +63,66 @@ export class SupportService {
       await tx.supportThread.update({ where: { id }, data: { updatedAt: new Date() } });
     });
     return this.getForTraveller(userId, id);
+  }
+
+  // ------------------------------------------------------------ Operator
+
+  async listForOperator(user: AuthUser): Promise<SupportThreadView[]> {
+    if (!user.operatorId) return [];
+    const rows = await this.prisma.supportThread.findMany({
+      where: { operatorId: user.operatorId },
+      include: { user: true, messages: { where: { internal: false }, orderBy: { createdAt: 'desc' }, take: 1 } },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+    });
+    return this.views(rows, false);
+  }
+
+  async createForOperator(user: AuthUser, input: { subject: string; body: string; bookingId?: string }): Promise<SupportThreadView> {
+    if (!user.operatorId) throw ApiError.notFound('Operator workspace not found.');
+    if (input.bookingId) {
+      const b = await this.bookings.fileContext(input.bookingId);
+      if (!b || b.cohort.package.operatorId !== user.operatorId) {
+        throw new ApiError('VALIDATION_FAILED', 'That booking does not belong to your operator workspace.', HttpStatus.BAD_REQUEST, { fields: { bookingId: ['Not in your operator workspace'] } });
+      }
+    }
+    const id = await this.prisma.$transaction(async (tx) => {
+      const t = await tx.supportThread.create({
+        data: {
+          userId: user.id,
+          operatorId: user.operatorId,
+          subject: input.subject,
+          bookingId: input.bookingId ?? null,
+          messages: { create: { senderId: user.id, body: input.body } },
+        },
+      });
+      await this.audit.record(tx, { action: 'SUPPORT_THREAD_OPENED', entityType: 'SupportThread', entityId: t.id, after: { operatorId: user.operatorId } });
+      await this.outbox.write(tx, { eventType: 'support.opened', aggregateType: 'SupportThread', aggregateId: t.id, payload: { threadId: t.id, userId: user.id, operatorId: user.operatorId } });
+      return t.id;
+    });
+    return this.getForOperator(user, id);
+  }
+
+  async getForOperator(user: AuthUser, id: string): Promise<SupportThreadView> {
+    if (!user.operatorId) throw ApiError.notFound('Thread not found.');
+    const t = await this.prisma.supportThread.findFirst({
+      where: { id, operatorId: user.operatorId },
+      include: { user: true, messages: { where: { internal: false }, orderBy: { createdAt: 'asc' } } },
+    });
+    if (!t) throw ApiError.notFound('Thread not found.');
+    return (await this.views([t], true))[0]!;
+  }
+
+  async replyAsOperator(user: AuthUser, id: string, body: string): Promise<SupportThreadView> {
+    if (!user.operatorId) throw ApiError.notFound('Thread not found.');
+    await this.prisma.$transaction(async (tx) => {
+      const t = await this.states.lock(tx, id);
+      if (t.operatorId !== user.operatorId) throw ApiError.notFound('Thread not found.');
+      await tx.message.create({ data: { threadId: id, senderId: user.id, body } });
+      await this.states.transition(tx, id, 'OPEN');
+      await tx.supportThread.update({ where: { id }, data: { updatedAt: new Date() } });
+    });
+    return this.getForOperator(user, id);
   }
 
   // ------------------------------------------------------------ Staff
@@ -87,15 +147,17 @@ export class SupportService {
     return (await this.views([t], true))[0]!;
   }
 
-  /** A staff reply waits on the traveller and tells them (SUPPORT_REPLY). */
-  async replyAsStaff(staff: AuthUser, id: string, body: string): Promise<SupportThreadView> {
+  /** A staff reply waits on the traveller and tells them (SUPPORT_REPLY), unless `internal` is true (team note only). */
+  async replyAsStaff(staff: AuthUser, id: string, body: string, internal = false): Promise<SupportThreadView> {
     await this.prisma.$transaction(async (tx) => {
       const t = await this.states.lock(tx, id);
-      await tx.message.create({ data: { threadId: id, senderId: staff.id, body } });
-      if (t.status === 'RESOLVED') await this.states.transition(tx, id, 'OPEN');
-      if (t.status !== 'PENDING_TRAVELLER') await this.states.transition(tx, id, 'PENDING_TRAVELLER');
+      await tx.message.create({ data: { threadId: id, senderId: staff.id, body, internal } });
+      if (!internal) {
+        if (t.status === 'RESOLVED') await this.states.transition(tx, id, 'OPEN');
+        if (t.status !== 'PENDING_TRAVELLER') await this.states.transition(tx, id, 'PENDING_TRAVELLER');
+        await this.outbox.write(tx, { eventType: 'support.staff_replied', aggregateType: 'SupportThread', aggregateId: id, payload: { threadId: id, userId: t.userId, subject: t.subject } });
+      }
       await tx.supportThread.update({ where: { id }, data: { updatedAt: new Date(), ...(t.assigneeId ? {} : { assigneeId: staff.id }) } });
-      await this.outbox.write(tx, { eventType: 'support.staff_replied', aggregateType: 'SupportThread', aggregateId: id, payload: { threadId: id, userId: t.userId, subject: t.subject } });
     });
     return this.getForStaff(id);
   }
@@ -130,7 +192,7 @@ export class SupportService {
       const messages: SupportMessageView[] = r.messages.map((m) => {
         const p = people.find((x) => x.id === m.senderId);
         const fromStaff = m.senderId !== r.userId;
-        return { id: m.id, body: m.body, fromStaff, senderName: fromStaff ? `${name(p)} (Hajjly)` : name(r.user), createdAt: m.createdAt.toISOString() };
+        return { id: m.id, body: m.body, fromStaff, internal: m.internal, senderName: fromStaff ? `${name(p)} (Hajjly)` : name(r.user), createdAt: m.createdAt.toISOString() };
       });
       const assignee = r.assigneeId ? people.find((p) => p.id === r.assigneeId) : undefined;
       return {

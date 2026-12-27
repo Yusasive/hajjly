@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { cohortName, dateRange, longDate, naira, weekday } from '@/lib/format';
 import { useMe } from '@/lib/session';
 import { messageLink, useDocuments } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 import { GiveUpSeat } from './give-up-seat';
 import { Terms } from './move';
 import { kobo } from './plan';
@@ -45,7 +46,7 @@ function Choices({ booking: b, options, topic, onDone, onRetry, onGone }: { book
     try {
       await onRetry!();
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
       setBusy(false);
     }
   };

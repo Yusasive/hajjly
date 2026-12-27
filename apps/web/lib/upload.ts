@@ -1,4 +1,4 @@
-import type { TravellerDocumentsView, UploadTarget } from '@hajjly/shared';
+import { MAX_DOCUMENT_BYTES, type TravellerDocumentsView, type UploadTarget } from '@hajjly/shared';
 import { api, ApiClientError } from './api';
 
 /**
@@ -61,6 +61,20 @@ export async function uploadDocument(bookingId: string, type: string, file: File
     if (err instanceof ApiClientError && err.code === 'FILE_REJECTED') safeStorage()?.removeItem(key);
     throw err;
   }
+}
+
+/** A photo over the size limit, redrawn smaller. Still sharp enough to read a passport page. */
+export async function shrinkPhoto(file: File): Promise<File> {
+  const image = await createImageBitmap(file);
+  const scale = Math.min(1, 3000 / Math.max(image.width, image.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(image.width * scale);
+  canvas.height = Math.round(image.height * scale);
+  canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.85));
+  if (!blob || blob.size > MAX_DOCUMENT_BYTES) throw new Error('Still too big');
+  return new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg', lastModified: file.lastModified });
 }
 
 function complete(documentId: string) {

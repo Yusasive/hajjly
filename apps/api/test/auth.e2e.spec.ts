@@ -77,7 +77,7 @@ describe('Auth and identity (email code & Google SSO)', () => {
     const userId = verified.body.user.id;
     const actions = (await prisma.auditLog.findMany({ where: { OR: [{ entityId: userId }, { actorId: userId }] }, orderBy: { id: 'asc' } })).map((a) => a.action);
     expect(actions).toEqual(expect.arrayContaining(['USER_REGISTERED', 'USER_PROFILE_UPDATED', 'CONSENT_GRANTED']));
-    const events = (await prisma.outboxEvent.findMany({ where: { aggregateId: userId } })).map((e) => e.eventType);
+    const events = (await prisma.outboxEvent.findMany({ where: { aggregateId: userId }, orderBy: { createdAt: 'asc' } })).map((e) => e.eventType);
     expect(events).toEqual(['user.registered', 'user.onboarded']);
   });
 

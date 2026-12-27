@@ -9,6 +9,7 @@ import { useState, type FormEvent } from 'react';
 import { errorText, Loading, PageHead, Panel } from '@/components/traveller/ui';
 import { api } from '@/lib/api';
 import { messageLink, useBooking } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 
 export default function GroupPage() {
   const { id } = useParams<{ id: string }>();
@@ -29,7 +30,7 @@ export default function GroupPage() {
       <PageHead title="Meet your group">Say hello before the airport. Only people with a seat in {b.cohort.title} can see this.</PageHead>
       <div className="tp-two" style={{ '--l': '1.45fr' } as React.CSSProperties}>
         <Panel title={g.hellos.length === 0 ? 'Be the first to say hello' : g.hellos.length === 1 ? '1 person has said hello' : `${g.hellos.length} people have said hello`}>
-          {g.hellos.length === 0 && <p>Nobody has written yet. A line about you is a good way to start.</p>}
+          {g.hellos.length === 0 && <p>Nobody’s said hello yet. It’s only your first name, your work, your city and a short message.</p>}
           <ul className="tp-list">
             {g.hellos.map((h) => (
               <li key={h.id} className="tp-item">
@@ -61,7 +62,7 @@ function useSend(onChange: (v: GroupView) => void) {
     try {
       onChange(await api<GroupView>(path, { method, body }));
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     } finally {
       setBusy(false);
     }

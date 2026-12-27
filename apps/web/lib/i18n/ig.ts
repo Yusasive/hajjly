@@ -43,5 +43,9 @@ const words: Record<string, string> = {
   'Send': 'Zipu',
   'Save': 'Chekwaa',
   'Saved': 'Echekwala',
+  'Departures': 'Njem ndị na-abịa',
+  'Travellers': 'Ndị njem',
+  'Payouts': 'Ụgwọ a kwụrụ unu',
+  'Business': 'Azụmahịa',
 };
 export default words;

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import localFont from 'next/font/local';
 import type { ReactNode } from 'react';
 import './globals.css';
+import { Toaster } from '@/components/toaster';
 import { SiteHeader } from '@/components/site-header';
 import { TravellerShell } from '@/components/traveller-shell';
 import { Providers } from './providers';
@@ -69,6 +70,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <main id="main-content">
             <TravellerShell>{children}</TravellerShell>
           </main>
+          <Toaster />
         </Providers>
       </body>
     </html>

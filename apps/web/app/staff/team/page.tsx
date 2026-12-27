@@ -1,7 +1,7 @@
 'use client';
 
 import type { StaffUserView } from '@hajjly/shared';
-import { Button, Field, Notice } from '@hajjly/ui';
+import { Button, Field } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { PageHeader, Table } from '@/components/console/shell';
@@ -9,6 +9,7 @@ import { StatusBadge } from '@/components/status-badge';
 import { Select } from '@/components/forms/inputs';
 import { api } from '@/lib/api';
 import { useMe } from '@/lib/session';
+import { toast } from '@/lib/toast';
 
 /** A-01: admins manage staff and their roles. */
 export default function Team() {
@@ -16,16 +17,14 @@ export default function Team() {
   const me = useMe().data;
   const staff = useQuery({ queryKey: ['staff', 'team'], queryFn: () => api<StaffUserView[]>('/staff/staff-users') });
   const [v, setV] = useState({ email: '', firstName: '', lastName: '', role: 'AGENT' });
-  const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
 
   const run = async (fn: () => Promise<unknown>, ok: string) => {
-    setMsg(undefined);
     try {
       await fn();
       await queryClient.invalidateQueries({ queryKey: ['staff', 'team'] });
-      setMsg({ tone: 'success', text: ok });
+      toast.success(ok);
     } catch (err) {
-      setMsg({ tone: 'error', text: err instanceof Error ? err.message : 'Failed' });
+      toast.error(err instanceof Error ? err.message : 'Failed');
     }
   };
 
@@ -48,7 +47,6 @@ export default function Team() {
         </Select>
         <Button type="submit">Invite</Button>
       </form>
-      {msg && <div className="mb-4"><Notice tone={msg.tone}>{msg.text}</Notice></div>}
       <Table head={['Name', 'Email', 'Role', 'Status', 'Authenticator', '']} empty={staff.data?.length === 0}>
         {staff.data?.map((u) => (
           <tr key={u.id}>

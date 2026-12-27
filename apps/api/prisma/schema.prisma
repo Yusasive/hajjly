@@ -124,10 +124,16 @@ model User {
   mfaRecovery          String[]   @default([]) // SHA-256 of a traveller's unused recovery codes
   operatorId           String?    @db.Uuid
   operator             Operator?  @relation(fields: [operatorId], references: [id])
+  operatorRole         String? // OWNER, OPERATIONS, FINANCE (for operator users)
+  staffLanguages       String[]   @default([]) // languages an agent can help travellers in
+  workingHours         String? // e.g. Mon–Fri, 9:00–17:00 WAT
+  coverAgentId         String?    @db.Uuid // out-of-office handover target
+  onboardingChecklist  Json? // agent first-day onboarding steps
   createdAt            DateTime   @default(now())
   avatarUrl            String?
   whatsapp             String? // for the group and urgent calls; not verified, so notices never go there
   preferences          Json? // language, text size, less data, listen buttons
+  closeRequestedAt     DateTime? // asked us to close the account and delete their data
   nextOfKin            String? // field-encrypted JSON; pre-fills the form on each booking
   updatedAt            DateTime   @updatedAt
 
@@ -136,6 +142,7 @@ model User {
   consents       Consent[]
   refreshTokens  RefreshToken[]
   supportThreads SupportThread[]
+  complaints     Complaint[]
 }
 
 model RefreshToken {
@@ -170,19 +177,30 @@ model Consent {
 // ---------------------------------------------------------------- Catalogue
 
 model Operator {
-  id                 String    @id @default(uuid(7)) @db.Uuid
-  name               String
-  licenceNumber      String
-  licenceExpiresAt   DateTime?
-  contactEmail       String
-  contactPhone       String
-  paystackSubaccount String? // ACCT_xxx
-  status             String    @default("PENDING") // PENDING, ACTIVE, SUSPENDED
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  id                    String    @id @default(uuid(7)) @db.Uuid
+  name                  String
+  licenceNumber         String
+  licenceExpiresAt      DateTime?
+  licenceFileKey        String?
+  contactEmail          String
+  contactPhone          String
+  city                  String?
+  about                 String?
+  paystackSubaccount    String? // ACCT_xxx
+  bankName              String?
+  bankAccountLast4      String?
+  agreementAcceptedAt   DateTime?
+  agreementAcceptedById String?   @db.Uuid
+  payoutsPausedAt       DateTime?
+  payoutsPauseReason    String?
+  pendingBank           Json? // { bankName, accountLast4, requestedAt, verifiedAt }
+  status                String    @default("PENDING") // PENDING, ACTIVE, SUSPENDED
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
 
-  users    User[]
-  packages Package[]
+  users          User[]
+  packages       Package[]
+  supportThreads SupportThread[]
 }
 
 model Package {
@@ -190,6 +208,12 @@ model Package {
   operatorId        String   @db.Uuid
   operator          Operator @relation(fields: [operatorId], references: [id])
   name              String
+  originCity        String?
+  airline           String?
+  madinahHotel      String?
+  madinahNights     Int?
+  makkahHotel       String?
+  makkahNights      Int?
   inclusions        Json // [{ label, detail }]
   priceMinor        BigInt // operator package price in kobo
   serviceFeeMinor   BigInt // Hajjly fee in kobo
@@ -235,15 +259,21 @@ model Cohort {
   holdHours           Int          @default(48)
   applicationDeadline DateTime?
   paymentDeadline     DateTime
-  status              CohortStatus @default(DRAFT)
-  groupInviteUrl      String? // envelope-encrypted, shown once the visa is approved and the traveller asked to join
-  womensInviteUrl     String? // the women's group, the same way
-  tripInfo            Json? // days, flights, hotels, guides and numbers, kept by an admin (TripInfo in @hajjly/shared)
-  createdAt           DateTime     @default(now())
-  updatedAt           DateTime     @updatedAt
+  status                CohortStatus @default(DRAFT)
+  originCity            String?
+  groupInviteUrl        String? // envelope-encrypted, shown once the visa is approved and the traveller asked to join
+  womensInviteUrl       String? // the women's group, the same way
+  tripInfo              Json? // days, flights, hotels, guides and numbers, kept by an admin (TripInfo in @hajjly/shared)
+  cancellationChecklist Json? // operator post-cancellation checklist completion timestamps
+  improvementNote       String? // operator post-trip reflection note
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
 
   bookings     Booking[]
   applications Application[]
+  rooms        CohortRoom[]
+  broadcasts   CohortBroadcast[]
+  checkpoints  TripCheckpoint[]
 
   @@index([status, departureDate])
   @@index([batchId])
@@ -312,10 +342,14 @@ model Booking {
   keepTogether           Boolean       @default(true) // tell me before my family is split across batches
   visaCostMinor          BigInt        @default(0) // spent on this booking's visa so far, recorded by the operator
   spentMinor             BigInt        @default(0) // visa costs of earlier bookings of this seat, taken out of what was paid
+  waitingSince           DateTime? // PENDING_APPROVAL: on the waiting list, accepted, first come first served. Kept once a seat is offered
   choiceDueAt            DateTime? // TRANSFERRED by a cancelled cohort: refund by itself after this
   visaRetryAt            DateTime? // the traveller asked to try the visa again: documents approved before this can be replaced
   packing                String[]      @default([]) // ticked packing list items
   groupChoice            String? // MAIN or WOMEN: agreed to share their number with that WhatsApp group
+  roomId                 String?       @db.Uuid
+  room                   CohortRoom?   @relation(fields: [roomId], references: [id])
+  cancellationCosts      Json? // not used: refunds follow the terms accepted at booking
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt
 
@@ -329,8 +363,15 @@ model Booking {
   needs        TravellerNeeds?
   hello        GroupHello?
   paymentLinks PaymentLink[]
+  urgentCases  UrgentCase[]
+  complaints   Complaint[]
+  checkpoints  TripCheckpoint[]
+  notes        BookingNote[]
+  escalations  AdminEscalation[]
+  staffTasks   StaffTask[]
 
   @@index([cohortId, status])
+  @@index([cohortId, waitingSince])
   @@index([managerId])
   @@index([claimEmail])
   @@index([choiceDueAt])
@@ -552,6 +593,53 @@ model GroupHello {
   createdAt DateTime @default(now())
 }
 
+/// Hotel room allocation for a cohort.
+model CohortRoom {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  cohortId  String    @db.Uuid
+  cohort    Cohort    @relation(fields: [cohortId], references: [id])
+  name      String
+  kind      String // WOMEN, MEN, COUPLE
+  floor     String?
+  capacity  Int
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  occupants Booking[]
+
+  @@index([cohortId])
+}
+
+/// Operator broadcast sent to travellers in a cohort.
+model CohortBroadcast {
+  id                   String   @id @default(uuid(7)) @db.Uuid
+  cohortId             String   @db.Uuid
+  cohort               Cohort   @relation(fields: [cohortId], references: [id])
+  senderId             String   @db.Uuid
+  subject              String
+  body                 String
+  translatePerLanguage Boolean  @default(true)
+  voiceFileKey         String?
+  recipientCount       Int
+  createdAt            DateTime @default(now())
+
+  @@index([cohortId, createdAt])
+}
+
+/// Trip-day headcount check-in at a checkpoint (airport, coach, hotel).
+model TripCheckpoint {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  cohortId    String   @db.Uuid
+  cohort      Cohort   @relation(fields: [cohortId], references: [id])
+  bookingId   String   @db.Uuid
+  booking     Booking  @relation(fields: [bookingId], references: [id])
+  checkpoint  String // AIRPORT, COACH, HOTEL
+  checkedInAt DateTime @default(now())
+  checkedById String   @db.Uuid
+
+  @@unique([cohortId, checkpoint, bookingId])
+  @@index([cohortId, checkpoint])
+}
+
 // ---------------------------------------------------------------- Engagement
 
 model TripFeedback {
@@ -564,21 +652,98 @@ model TripFeedback {
   hajjly    Int
   comment   String?
   mayShare  Boolean  @default(false)
+  contactMe Boolean  @default(false) // wants an answer to what they wrote
   createdAt DateTime @default(now())
 }
 
+/// A message for every traveller, or a pause of all payments. Active until endedAt.
+model SiteNotice {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  kind        String // NOTICE or PAYMENT_PAUSE
+  text        String
+  startedAt   DateTime     @default(now())
+  endedAt     DateTime?
+  createdById String       @db.Uuid
+  endedById   String?      @db.Uuid
+  alerts      PauseAlert[]
+
+  @@index([endedAt])
+}
+
+/// Someone who wants an email when payments start again.
+model PauseAlert {
+  noticeId String     @db.Uuid
+  notice   SiteNotice @relation(fields: [noticeId], references: [id])
+  userId   String     @db.Uuid
+
+  @@id([noticeId, userId])
+}
+
+/// The number travellers quote is HC- and this one's number. Answers are never edited.
+model Complaint {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  number             Int       @unique @default(autoincrement())
+  userId             String    @db.Uuid
+  user               User      @relation(fields: [userId], references: [id])
+  bookingId          String?   @db.Uuid
+  booking            Booking?  @relation(fields: [bookingId], references: [id])
+  about              String // HAJJLY, OPERATOR, PAYMENT, TRAVELLER or ASKED_FOR_MONEY
+  body               String
+  wanted             String?
+  dueAt              DateTime // the first answer, then the second look
+  answer             String?
+  answeredById       String?   @db.Uuid
+  answeredAt         DateTime?
+  reviewAskedAt      DateTime? // not happy with the answer: an admin looks again, once
+  reviewReason       String?
+  reviewAnswer       String?
+  reviewAnsweredById String?   @db.Uuid
+  reviewAnsweredAt   DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([userId])
+  @@index([dueAt])
+}
+
+/// "Get help now" during a trip. `where` can say a lot about someone, so it is encrypted.
+model UrgentCase {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  requestId  String    @unique @db.Uuid // made on the phone: sending twice makes one case
+  bookingId  String    @db.Uuid
+  booking    Booking   @relation(fields: [bookingId], references: [id])
+  kind       String
+  where      String // field-encrypted
+  wantsWoman Boolean   @default(false)
+  askedAt    DateTime // on the phone, maybe long before it reached us
+  createdAt  DateTime  @default(now())
+  takenById  String?   @db.Uuid
+  takenAt    DateTime?
+  closedById String?   @db.Uuid
+  closedAt   DateTime?
+  closeNote  String? // field-encrypted
+  steps      Json? // 5-step incident checklist state
+  log        Json? // [{ at, by, text }] timestamped incident log
+
+  @@index([bookingId])
+  @@index([closedAt])
+}
+
 model SupportThread {
-  id         String   @id @default(uuid(7)) @db.Uuid
-  userId     String   @db.Uuid
-  user       User     @relation(fields: [userId], references: [id])
-  bookingId  String?  @db.Uuid
+  id         String    @id @default(uuid(7)) @db.Uuid
+  userId     String    @db.Uuid
+  user       User      @relation(fields: [userId], references: [id])
+  operatorId String?   @db.Uuid
+  operator   Operator? @relation(fields: [operatorId], references: [id])
+  bookingId  String?   @db.Uuid
   subject    String
-  status     String   @default("OPEN") // OPEN, PENDING_TRAVELLER, RESOLVED
-  assigneeId String?  @db.Uuid
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  status     String    @default("OPEN") // OPEN, PENDING_TRAVELLER, RESOLVED
+  assigneeId String?   @db.Uuid
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 
   messages Message[]
+
+  @@index([operatorId])
 }
 
 model Message {
@@ -587,8 +752,149 @@ model Message {
   thread      SupportThread @relation(fields: [threadId], references: [id])
   senderId    String        @db.Uuid
   body        String
+  internal    Boolean       @default(false) // staff-only team note, never shown to traveller
   attachments Json?
   createdAt   DateTime      @default(now())
+}
+
+/// Staff-only note on a traveller's booking (disclosed on SAR).
+model BookingNote {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  bookingId String   @db.Uuid
+  booking   Booking  @relation(fields: [bookingId], references: [id])
+  authorId  String   @db.Uuid
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([bookingId, createdAt])
+}
+
+/// Agent-to-admin escalation (move trip, cancel seat, refund, extra time, complaint).
+model AdminEscalation {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  bookingId     String?   @db.Uuid
+  booking       Booking?  @relation(fields: [bookingId], references: [id])
+  requestedById String    @db.Uuid
+  kind          String // MOVE_TRIP, CANCEL_SEAT, REFUND, EXTRA_TIME, COMPLAINT
+  reason        String
+  urgent        Boolean   @default(false)
+  status        String    @default("WAITING") // WAITING, APPROVED, DECLINED
+  decidedById   String?   @db.Uuid
+  decisionNote  String?
+  decidedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([requestedById])
+}
+
+/// Task assigned by an admin for an agent to follow up with a traveller.
+model StaffTask {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  assigneeId  String    @db.Uuid
+  createdById String    @db.Uuid
+  bookingId   String?   @db.Uuid
+  booking     Booking?  @relation(fields: [bookingId], references: [id])
+  title       String
+  note        String
+  dueAt       DateTime?
+  outcome     String? // REACHED, NO_ANSWER, WRONG_NUMBER
+  outcomeNote String?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([assigneeId, completedAt])
+}
+
+/// Confidential safeguarding or fraud report from an agent to admins only.
+model WorryReport {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  reporterId String   @db.Uuid
+  category   String // FAKE_PAPER, ASKING_MONEY, UNSAFE, ACCOUNT, OTHER
+  about      String
+  details    String
+  aboutAdmin Boolean  @default(false)
+  status     String   @default("OPEN") // OPEN, CLOSED
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([reporterId, createdAt])
+}
+
+/// Admin-verified approved answer for the agent knowledge base.
+model AnswerGuideEntry {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  category  String // REFUNDS, PAYING, VISAS, JOINING, STAYING_SAFE
+  question  String
+  answer    String
+  checkedBy String
+  checkedAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([category])
+}
+
+/// Platform-wide configuration rules, cohort-type copy, and CMS content managed by Super Admins.
+model PlatformRule {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  key         String   @unique
+  value       Json
+  updatedById String?  @db.Uuid
+  updatedAt   DateTime @updatedAt
+}
+
+/// Card/bank chargeback dispute tracked by Finance and Super Admins.
+model BankDispute {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  bookingId   String?  @db.Uuid
+  paymentId   String?  @db.Uuid
+  traveller   String
+  amountMinor BigInt
+  currency    String   @default("NGN")
+  dueAt       DateTime
+  status      String   @default("OPEN") // OPEN, SUBMITTED, WON, LOST
+  evidence    Json?
+  note        String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status, dueAt])
+}
+
+/// Four-eyes two-person approval record. Server enforces approvedById !== requestedById.
+model TwoPersonApproval {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  kind          String // REFUND, OFFLINE_PAYMENT, BATCH_DATE, TERMS, CANCEL_COHORT, BANK_CHANGE
+  entityType    String
+  entityId      String
+  title         String
+  summary       String
+  payload       Json
+  requestedById String    @db.Uuid
+  approvedById  String?   @db.Uuid
+  status        String    @default("WAITING") // WAITING, APPROVED, RETURNED
+  note          String?
+  decidedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([requestedById])
+}
+
+/// Audited 15-minute break-glass access grant for Super Admin viewing of sensitive traveller data.
+model BreakGlassGrant {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  adminId   String   @db.Uuid
+  bookingId String   @db.Uuid
+  scope     String // PASSPORT, NEEDS, NEXT_OF_KIN
+  reason    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([adminId, bookingId, expiresAt])
 }
 
 model NotificationTemplate {

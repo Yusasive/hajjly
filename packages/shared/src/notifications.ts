@@ -461,6 +461,117 @@ export const TEMPLATES = [
     variables: ['firstName', 'amount', 'travellerName', 'bookingReference', 'link'],
     channels: { IN_APP: { subject: 'Refund to approve', body: 'Refund of {{amount}} to {{travellerName}} ({{bookingReference}}) is waiting for approval.' } },
   }),
+  T({
+    key: 'WAITLIST_JOINED',
+    audience: 'TRAVELLER',
+    description: 'Joined the waiting list of a full trip',
+    essential: false,
+    variables: ['firstName', 'cohortTitle', 'link'],
+    channels: {
+      EMAIL: { subject: 'You’re on the waiting list for {{cohortTitle}}', body: `Assalamu alaikum {{firstName}},\n\nYou’re on the waiting list for {{cohortTitle}}. When a seat comes up, it goes to whoever has waited longest, and we’ll email you. You pay nothing until you take a seat.\n\nSee my place: ${LINK}\n\nHajjly` },
+      IN_APP: { subject: 'Waiting list', body: 'You’re on the waiting list for {{cohortTitle}}. We’ll tell you when a seat comes up.' },
+    },
+  }),
+  T({
+    key: 'WAITLIST_SEAT',
+    audience: 'TRAVELLER',
+    description: 'A seat came up for someone on the waiting list',
+    essential: true,
+    variables: ['firstName', 'cohortTitle', 'amount', 'holdExpiresAt', 'link'],
+    channels: {
+      EMAIL: { subject: 'A seat has come up on {{cohortTitle}}', body: `Assalamu alaikum {{firstName}},\n\nA seat has come up on {{cohortTitle}}, and it’s yours until {{holdExpiresAt}}. After that, it goes to the next person. You can pay the {{amount}} at once or in parts.\n\nTake the seat: ${LINK}\n\nHajjly` },
+      SMS: { body: `Hajjly: a seat on {{cohortTitle}} is yours until {{holdExpiresAt}}. Take it: ${LINK}` },
+      IN_APP: { subject: 'A seat has come up', body: 'A seat on {{cohortTitle}} is yours until {{holdExpiresAt}}.' },
+    },
+  }),
+  T({
+    key: 'WAITLIST_CLOSED',
+    audience: 'TRAVELLER',
+    description: 'A trip closed with people still waiting',
+    essential: false,
+    variables: ['firstName', 'cohortTitle', 'link'],
+    channels: {
+      EMAIL: { subject: 'No seat came up on {{cohortTitle}}', body: `Assalamu alaikum {{firstName}},\n\n{{cohortTitle}} has closed, and no seat came up for you. We’re sorry. You paid nothing, so there’s nothing to refund.\n\nSee other trips: ${LINK}\n\nHajjly` },
+      IN_APP: { subject: 'Waiting list closed', body: '{{cohortTitle}} has closed, and no seat came up for you.' },
+    },
+  }),
+  T({
+    key: 'PAYMENTS_RESUMED',
+    audience: 'TRAVELLER',
+    description: 'Payments work again after a pause, for those who asked',
+    essential: false,
+    variables: ['firstName', 'link'],
+    channels: {
+      EMAIL: { subject: 'You can pay again', body: `Assalamu alaikum {{firstName}},\n\nPayments are working again. If a payment was due while they were paused, you have at least 2 more days for it.\n\nSee my payments: ${LINK}\n\nHajjly` },
+      IN_APP: { subject: 'You can pay again', body: 'Payments are working again.' },
+    },
+  }),
+  T({
+    key: 'COMPLAINT_RECEIVED',
+    audience: 'TRAVELLER',
+    description: 'A complaint was received',
+    essential: false,
+    variables: ['firstName', 'number', 'answerBy', 'link'],
+    channels: {
+      EMAIL: { subject: 'We’ve got your complaint, {{number}}', body: `Assalamu alaikum {{firstName}},\n\nWe’ve got your complaint. Its number is {{number}}, and we’ll answer by {{answerBy}}. It never affects your seat or how we treat you.\n\nSee my complaint: ${LINK}\n\nHajjly` },
+      IN_APP: { subject: 'Complaint received', body: 'Your complaint is {{number}}. We’ll answer by {{answerBy}}.' },
+    },
+  }),
+  T({
+    key: 'COMPLAINT_ANSWERED',
+    audience: 'TRAVELLER',
+    description: 'A complaint was answered',
+    essential: false,
+    variables: ['firstName', 'number', 'link'],
+    channels: {
+      EMAIL: { subject: 'We’ve answered your complaint, {{number}}', body: `Assalamu alaikum {{firstName}},\n\nWe’ve answered your complaint {{number}}.\n\nRead the answer: ${LINK}\n\nHajjly` },
+      IN_APP: { subject: 'Complaint answered', body: 'We’ve answered your complaint {{number}}.' },
+    },
+  }),
+  T({
+    key: 'URGENT_TAKEN',
+    audience: 'TRAVELLER',
+    description: 'Someone is dealing with a call for urgent help',
+    essential: true,
+    variables: ['firstName', 'staffName', 'link'],
+    channels: {
+      EMAIL: { subject: '{{staffName}} is on it', body: `Assalamu alaikum {{firstName}},\n\n{{staffName}} has your request and will call you. If you’re in danger or very ill, call emergency services first.\n\nSee my request: ${LINK}\n\nHajjly` },
+      IN_APP: { subject: 'We’re on it', body: '{{staffName}} has your request and will call you.' },
+    },
+  }),
+  T({
+    key: 'STAFF_URGENT',
+    audience: 'ADMIN',
+    description: 'A traveller asked for urgent help during a trip',
+    essential: true,
+    variables: ['firstName', 'travellerName', 'cohortTitle', 'bookingReference', 'link'],
+    channels: {
+      EMAIL: { subject: 'URGENT: {{travellerName}} needs help', body: `Assalamu alaikum {{firstName}},\n\n{{travellerName}} on {{cohortTitle}} ({{bookingReference}}) has asked for help now. Open the case and call them.\n\nOpen the case: ${LINK}\n\nHajjly` },
+      SMS: { body: `Hajjly URGENT: {{travellerName}} on {{cohortTitle}} needs help now. ${LINK}` },
+      IN_APP: { subject: 'Urgent help', body: '{{travellerName}} on {{cohortTitle}} needs help now.' },
+    },
+  }),
+  T({
+    key: 'STAFF_COMPLAINT',
+    audience: 'ADMIN',
+    description: 'A complaint needs an answer',
+    essential: false,
+    variables: ['firstName', 'number', 'answerBy', 'link'],
+    channels: {
+      IN_APP: { subject: 'Complaint to answer', body: 'Complaint {{number}} needs an answer by {{answerBy}}.' },
+    },
+  }),
+  T({
+    key: 'ADMIN_CLOSE_ACCOUNT',
+    audience: 'ADMIN',
+    description: 'A traveller asked to close their account',
+    essential: false,
+    variables: ['firstName', 'travellerName', 'link'],
+    channels: {
+      EMAIL: { subject: '{{travellerName}} wants to close their account', body: `Assalamu alaikum {{firstName}},\n\n{{travellerName}} has asked us to close their account and delete their data.\n\nOpen messages: ${LINK}\n\nHajjly` },
+      IN_APP: { subject: 'Account to close', body: '{{travellerName}} has asked us to close their account.' },
+    },
+  }),
 ] as const satisfies readonly TemplateDefinition[];
 
 export type TemplateKey = (typeof TEMPLATES)[number]['key'];
@@ -517,5 +628,8 @@ export const SAMPLE_VARIABLES: Record<string, string> = {
   fromOperator: 'Al-Huda Travels',
   toOperator: 'Noor Travels',
   subject: 'Change my room type',
+  number: 'HC-0147',
+  answerBy: 'Friday 16 April',
+  staffName: 'Maryam',
   link: 'https://hajjly.com/bookings/…',
 };

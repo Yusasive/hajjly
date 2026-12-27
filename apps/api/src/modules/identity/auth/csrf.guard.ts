@@ -25,8 +25,12 @@ export class CsrfGuard implements CanActivate {
 
     const cookie = req.cookies?.[COOKIE.CSRF];
     const header = req.get(CSRF_HEADER);
-    if (typeof cookie === 'string' && typeof header === 'string' && cookie.length === header.length && timingSafeEqual(Buffer.from(cookie), Buffer.from(header))) {
-      return true;
+    if (typeof cookie === 'string' && typeof header === 'string') {
+      const a = Buffer.from(cookie, 'utf8');
+      const b = Buffer.from(header, 'utf8');
+      if (a.length > 0 && a.length === b.length && timingSafeEqual(a, b)) {
+        return true;
+      }
     }
     throw new ApiError('CSRF_FAILED', 'Your session check failed. Refresh the page and try again.', HttpStatus.FORBIDDEN);
   }

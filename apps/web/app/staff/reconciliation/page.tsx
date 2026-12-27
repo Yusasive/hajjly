@@ -10,6 +10,7 @@ import { StatusBadge } from '@/components/status-badge';
 import { api } from '@/lib/api';
 import { money } from '@/lib/format';
 import { useIsAdmin } from '@/lib/use-role';
+import { toast } from '@/lib/toast';
 
 const WORDS: Record<string, string> = { MATCHED: 'Matched', MISSING_IN_HAJJLY: 'Missing in Hajjly', MISSING_AT_PROVIDER: 'Missing at Paystack', AMOUNT_MISMATCH: 'Amount differs' };
 
@@ -20,17 +21,15 @@ export default function Reconciliation() {
   const runs = useQuery({ queryKey: ['staff', 'reconciliation'], queryFn: () => api<ReconciliationRunView[]>('/staff/reconciliation') });
   const [selected, setSelected] = useState<string>();
   const [date, setDate] = useState('');
-  const [msg, setMsg] = useState<string>();
   const run = selected ? runs.data?.find((r) => r.id === selected) : runs.data?.[0];
 
   const runDay = async () => {
-    setMsg(undefined);
     try {
       const r = await api<ReconciliationRunView>('/staff/reconciliation/run', { method: 'POST', body: date ? { date } : {} });
       await queryClient.invalidateQueries({ queryKey: ['staff', 'reconciliation'] });
       setSelected(r.id);
     } catch (err) {
-      setMsg(err instanceof Error ? err.message : 'Failed');
+      toast.error(err instanceof Error ? err.message : 'Failed');
     }
   };
 
@@ -41,7 +40,6 @@ export default function Reconciliation() {
         <div className="mb-6 flex flex-wrap items-end gap-3">
           <Field label="Day (blank for yesterday)" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           <Button variant="secondary" onClick={runDay}>Run this day</Button>
-          {msg && <Notice tone="error">{msg}</Notice>}
         </div>
       )}
       <Table head={['Day', 'Status', 'Matched', 'Missing in Hajjly', 'Missing at Paystack', 'Amount differs', 'Open']} empty={runs.data?.length === 0}>
@@ -73,7 +71,7 @@ function Items({ run, isAdmin }: { run: ReconciliationRunView; isAdmin: boolean 
       await api(`/staff/reconciliation/items/${id}/resolve`, { method: 'POST', body: { note } });
       await queryClient.invalidateQueries({ queryKey: ['staff', 'reconciliation'] });
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Failed');
+      toast.error(err instanceof Error ? err.message : 'Failed');
     }
   };
   return (

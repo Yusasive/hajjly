@@ -1,13 +1,14 @@
 'use client';
 
 import type { TemplatePreview, TemplateView } from '@hajjly/shared';
-import { Button, Field, Notice } from '@hajjly/ui';
+import { Button, Field } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { PageHeader } from '@/components/console/shell';
 import { TextArea } from '@/components/forms/inputs';
 import { StatusBadge } from '@/components/status-badge';
 import { api } from '@/lib/api';
+import { toast } from '@/lib/toast';
 
 const CHANNEL_WORDS: Record<string, string> = { EMAIL: 'Email', SMS: 'SMS', WHATSAPP: 'WhatsApp', IN_APP: 'In-app' };
 
@@ -48,16 +49,14 @@ function TemplateEditor({ template }: { template: TemplateView }) {
   const [subject, setSubject] = useState(template.subject ?? '');
   const [body, setBody] = useState(template.body);
   const [preview, setPreview] = useState<TemplatePreview>();
-  const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
   const path = `/staff/templates/${template.key}/${template.channel}`;
   const input = { body, ...(template.subject !== null || template.channel === 'EMAIL' ? { subject } : {}) };
 
   const run = async (fn: () => Promise<void>) => {
-    setMsg(undefined);
     try {
       await fn();
     } catch (err) {
-      setMsg({ tone: 'error', text: err instanceof Error ? err.message : 'Failed' });
+      toast.error(err instanceof Error ? err.message : 'Failed');
     }
   };
 
@@ -80,7 +79,6 @@ function TemplateEditor({ template }: { template: TemplateView }) {
           )}
         </div>
       )}
-      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
       <div className="flex gap-2">
         <Button variant="secondary" onClick={() => run(async () => setPreview(await api<TemplatePreview>(`${path}/preview`, { method: 'POST', body: input })))}>Preview</Button>
         <Button
@@ -88,7 +86,7 @@ function TemplateEditor({ template }: { template: TemplateView }) {
             run(async () => {
               await api<TemplateView>(path, { method: 'PATCH', body: input });
               await queryClient.invalidateQueries({ queryKey: ['staff', 'templates'] });
-              setMsg({ tone: 'success', text: 'Saved. The next message uses this wording.' });
+              toast.success('Saved. The next message uses this wording.');
             })
           }
         >

@@ -9,12 +9,13 @@ import { naira } from '@/lib/format';
 import { errorText, Facts, Panel } from './ui';
 
 /** The exact refund first, then a clear yes. With two-step sign-in on, a code too. */
-export function GiveUpSeat({ booking: b, title = 'Give up your seat', now }: { booking: BookingView; title?: string; /** They already chose this: show the figure straight away. */ now?: { yes: string; no: string; onNo: () => void } }) {
+export function GiveUpSeat({ booking: b, title = 'Give up your seat', now, tick }: { booking: BookingView; title?: string; /** Ask them to tick that they have seen the figure. */ tick?: boolean; /** They already chose this: show the figure straight away. */ now?: { yes: string; no: string; onNo: () => void } }) {
   const queryClient = useQueryClient();
   const [quote, setQuote] = useState<RefundQuote>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
+  const [seen, setSeen] = useState(false);
   const key = useRef('');
   const twoStep = useQuery({ queryKey: ['me', 'two-step'], queryFn: () => api<TwoStepStatus>('/me/two-step'), enabled: !!quote });
 
@@ -31,13 +32,14 @@ export function GiveUpSeat({ booking: b, title = 'Give up your seat', now }: { b
       setError(errorText(err));
       key.current = idempotencyKey();
       // The amount depends on the day: show the new figure before asking again.
-      if (err instanceof ApiClientError && err.status === 409) await load().catch(() => undefined);
+      if (err instanceof ApiClientError && err.status === 409) await load().then(() => setSeen(false)).catch(() => undefined);
     } finally {
       setBusy(false);
     }
   };
   const cancel = () =>
     run(async () => {
+      if (tick && !seen) return setError('Tick the box first.');
       if (twoStep.data?.enabled && !code.trim()) return setError('Enter the code from your authenticator app.');
       const done = await api<BookingView>(`/bookings/${b.id}/cancel-seat`, {
         method: 'POST',
@@ -76,6 +78,12 @@ export function GiveUpSeat({ booking: b, title = 'Give up your seat', now }: { b
           />
           <p>{quote.calculation.explanation}</p>
           <p className="tp-soft">It goes back to the card or account you paid from. {b.status === 'PAID' && ' Once you cancel, someone else can take your seat.'}</p>
+          {tick && (
+            <label className="tp-check">
+              <input type="checkbox" checked={seen} onChange={(e) => { setSeen(e.target.checked); setError(undefined); }} />
+              <span>I’ve seen what I’d get back, and I want to give up my seat.</span>
+            </label>
+          )}
           {twoStep.data?.enabled && <Field label="Code from your authenticator app" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} hint="Or one of your recovery codes." />}
           {error && <Notice tone="error">{error}</Notice>}
           <div className="tp-row">

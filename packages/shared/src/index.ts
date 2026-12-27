@@ -19,3 +19,8 @@ export * from './trip';
 export * from './schemas/trip';
 export * from './notifications';
 export * from './schemas/engagement';
+export * from './care-labels';
+export * from './schemas/care';
+export * from './schemas/operator-portal';
+export * from './schemas/agent-portal';
+export * from './schemas/admin-portal';

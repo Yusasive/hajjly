@@ -10,6 +10,7 @@ import { api } from '@/lib/api';
 import { applyServerErrors } from '@/lib/form-errors';
 import { safeNext } from '@/lib/routing';
 import { meQueryKey, useMe } from '@/lib/session';
+import { toast } from '@/lib/toast';
 
 interface ProfileForm {
   firstName: string;
@@ -74,7 +75,7 @@ export function OnboardingForm() {
       queryClient.setQueryData(meQueryKey, updated);
       router.replace(next ?? '/account');
     } catch (err) {
-      setError(applyServerErrors(err, form.setError, PROFILE_FIELDS));
+      toast.error(applyServerErrors(err, form.setError, PROFILE_FIELDS));
     }
   });
 

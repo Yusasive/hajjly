@@ -5,6 +5,7 @@ import { Button, Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '@/lib/api';
+import { toast } from '@/lib/toast';
 import { errorText, Panel } from './ui';
 
 const PARTS = { guide: 'Your guide', hotels: 'The hotels', transport: 'Flights and coaches', hajjly: 'Help from Hajjly' } as const;
@@ -19,6 +20,8 @@ export function Feedback({ booking: b, name }: { booking: BookingView; name: str
   const [scores, setScores] = useState<Partial<Record<Part, number>>>({});
   const [comment, setComment] = useState('');
   const [mayShare, setMayShare] = useState(false);
+  const [contactMe, setContactMe] = useState(false);
+  const [emailMe, setEmailMe] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -36,9 +39,9 @@ export function Feedback({ booking: b, name }: { booking: BookingView; name: str
     setBusy(true);
     setError(undefined);
     try {
-      queryClient.setQueryData(key, await api<TripFeedbackState>(`/bookings/${b.id}/feedback`, { method: 'POST', body: { ...scores, comment: comment.trim() || undefined, mayShare } }));
+      queryClient.setQueryData(key, await api<TripFeedbackState>(`/bookings/${b.id}/feedback`, { method: 'POST', body: { ...scores, comment: comment.trim() || undefined, mayShare, contactMe, emailMe } }));
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
       setBusy(false);
     }
   };
@@ -65,7 +68,15 @@ export function Feedback({ booking: b, name }: { booking: BookingView; name: str
       </label>
       <label className="tp-check">
         <input type="checkbox" checked={mayShare} onChange={(e) => setMayShare(e.target.checked)} />
-        <span>You can share my words on the website, with my first name.</span>
+        <span>You can share my words on the website, with my first name. I can take this back in my profile.</span>
+      </label>
+      <label className="tp-check">
+        <input type="checkbox" checked={contactMe} onChange={(e) => setContactMe(e.target.checked)} />
+        <span>Please get back to me about what I wrote.</span>
+      </label>
+      <label className="tp-check">
+        <input type="checkbox" checked={emailMe} onChange={(e) => setEmailMe(e.target.checked)} />
+        <span>I’d like to travel with Hajjly again. You can email me about it.</span>
       </label>
       {error && <Notice tone="error">{error}</Notice>}
       <Button loading={busy} onClick={send}>Send</Button>

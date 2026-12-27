@@ -43,5 +43,9 @@ const words: Record<string, string> = {
   'Send': 'Fi ránṣẹ́',
   'Save': 'Fi pamọ́',
   'Saved': 'A ti fi pamọ́',
+  'Departures': 'Àwọn ìrìnàjò',
+  'Travellers': 'Àwọn arìnrìnàjò',
+  'Payouts': 'Owó tí a san fún yín',
+  'Business': 'Iṣẹ́ òwò',
 };
 export default words;

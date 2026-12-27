@@ -14,7 +14,7 @@ export default function TripFeedback() {
   return (
     <>
       <PageHeader title="Trip feedback" subtitle="Scores are out of 5. Only quote words marked as fine to share, with a first name." />
-      <Table head={['Traveller', 'Cohort', 'Guide', 'Hotels', 'Transport', 'Hajjly', 'What they said', 'Fine to share?', 'Sent']} empty={list.data?.length === 0}>
+      <Table head={['Traveller', 'Cohort', 'Guide', 'Hotels', 'Transport', 'Hajjly', 'What they said', 'Fine to share?', 'Wants a reply', 'Sent']} empty={list.data?.length === 0}>
         {list.data?.map((f) => (
           <tr key={f.id}>
             <td className="px-4 py-3">{f.traveller}</td>
@@ -22,6 +22,7 @@ export default function TripFeedback() {
             {[f.guide, f.hotels, f.transport, f.hajjly].map((v, i) => <td key={i} className="px-4 py-3">{v}</td>)}
             <td className="min-w-60 px-4 py-3">{f.comment}</td>
             <td className="px-4 py-3">{f.mayShare ? 'Yes' : 'No'}</td>
+            <td className="px-4 py-3">{f.contactMe ? (f.email ? <a href={`mailto:${f.email}`} className="text-pine underline">{f.email}</a> : 'Yes') : 'No'}</td>
             <td className="px-4 py-3 whitespace-nowrap">{formatDateTime(f.createdAt)}</td>
           </tr>
         ))}

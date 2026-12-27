@@ -1,22 +1,17 @@
 'use client';
 
-import { COMMUNITY_TAGS, type CommunityTag, type DataExportResponse, type MeResponse, type PassportView } from '@hajjly/shared';
+import { COMMUNITY_TAGS, type CommunityTag, type MeResponse, type PassportView } from '@hajjly/shared';
 import { Button, Field, Notice } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { Avatar } from '@/components/traveller/avatar';
-import { errorText, Facts, fieldErrors, Loading, Panel, Tag } from '@/components/traveller/ui';
+import { errorText, Facts, fieldErrors, Loading, Panel } from '@/components/traveller/ui';
 import { api } from '@/lib/api';
 import { COMMUNITY_LABELS, longDate } from '@/lib/format';
 import { meQueryKey, useMe } from '@/lib/session';
 import { messageLink } from '@/lib/traveller';
-
-const CONSENTS: Record<string, string> = {
-  PRIVACY_NOTICE: 'Using your details to run your booking',
-  DOCUMENT_STORAGE: 'Storing your documents, until 90 days after your trip',
-  MARKETING: 'News about new cohorts',
-};
+import { toast } from '@/lib/toast';
 
 export default function AccountPage() {
   const me = useMe();
@@ -53,7 +48,7 @@ function PhotoCard({ user }: { user: MeResponse }) {
     try {
       queryClient.setQueryData(meQueryKey, await api<MeResponse>('/me/avatar', { method: 'PATCH', body: { avatarUrl: await photo() } }));
     } catch (err) {
-      setError(errorText(err, 'We couldn’t save that photo. Try another one.'));
+      toast.error(errorText(err, 'We couldn’t save that photo. Try another one.'));
     } finally {
       setBusy(false);
     }
@@ -206,40 +201,11 @@ function Passport() {
 }
 
 function YourData({ user }: { user: MeResponse }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const download = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const data = await api<DataExportResponse>('/me/export');
-      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `hajjly-my-data-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-    } catch (err) {
-      setError(errorText(err, 'We couldn’t prepare your data.'));
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <Panel title="Your data">
-      {user.consents.length > 0 ? (
-        <>
-          <p>What you’ve agreed to:</p>
-          <ul className="tp-list">
-            {user.consents.map((c) => <li key={c.type} className="tp-item"><span>{CONSENTS[c.type] ?? c.type}</span><Tag tone={c.granted ? 'good' : undefined}>{c.granted ? 'Yes' : 'No'}</Tag></li>)}
-          </ul>
-        </>
-      ) : (
-        !user.onboardedAt && <p>Finish <Link href="/onboarding" className="font-semibold underline">setting up your account</Link> before you book.</p>
-      )}
-      {error && <Notice tone="error">{error}</Notice>}
-      <Button loading={busy} className="tp-pale" onClick={download}>Download my data</Button>
-      <p>Want to close your account? <Link href={messageLink('data')} className="font-semibold underline">Message us</Link>.</p>
+      {!user.onboardedAt && <p>Finish <Link href="/onboarding" className="font-semibold underline">setting up your account</Link> before you book.</p>}
+      <p>See the terms you accepted, change what you share, get a copy of your data or close your account.</p>
+      <Link href="/account/agreed" className="tp-b tp-pale">See what I’ve agreed to</Link>
     </Panel>
   );
 }

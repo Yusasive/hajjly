@@ -7,15 +7,18 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Suspense, useState, type FormEvent } from 'react';
 import { BookingState, needsMove } from '@/components/traveller/booking-state';
+import { Paused } from '@/components/traveller/paused';
 import { priceRows, RefundTerms, TermsText } from '@/components/traveller/pay-panel';
 import { kobo } from '@/components/traveller/plan';
 import { RefundProgress } from '@/components/traveller/refund';
 import { errorText, Facts, fieldErrors, Loading, PageHead, Panel, Tag } from '@/components/traveller/ui';
 import { api } from '@/lib/api';
+import { useSiteStatus } from '@/lib/care';
 import { useCheckout, usePaymentReturn, type PaymentReturn } from '@/lib/checkout';
 import { cohortName, dayOf, longDate, naira, weekday } from '@/lib/format';
 import { useMe } from '@/lib/session';
 import { batchOf, isFinished, nextPayment, useBooking } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 
 export default function PaymentsPage() {
   return <Suspense><Payments /></Suspense>;
@@ -37,6 +40,7 @@ const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eig
 
 function Paid({ booking: b, returned, onSeen }: { booking: BookingView; returned: PaymentReturn; onSeen: () => void }) {
   const next = nextPayment(b);
+  const pause = useSiteStatus().data?.pause;
   const n = b.plan.instalments.length;
   const covered = new Set(b.plan.instalments.map((i) => i.paymentId));
   // Paid for an earlier batch, or before payment plans existed.
@@ -55,6 +59,8 @@ function Paid({ booking: b, returned, onSeen }: { booking: BookingView; returned
             <button type="button" className="tp-link" onClick={onSeen}>Pay another one</button>
           </div>
         </section>
+      ) : next && pause ? (
+        <Paused booking={b} pause={pause} />
       ) : next ? (
         <PayNext booking={b} />
       ) : (
@@ -82,7 +88,13 @@ function Paid({ booking: b, returned, onSeen }: { booking: BookingView; returned
           )}
         </div>
         <div>
-          {next && !isFinished(b) && (
+          {next && !pause && (
+            <Panel title="Payment trouble?">
+              <p>If your bank said no, or the page closed too soon, you can try another way.</p>
+              <Link href={`/bookings/${b.id}/pay/failed`} className="tp-link">My payment didn’t go through</Link>
+            </Panel>
+          )}
+          {next && !pause && !isFinished(b) && (
             <Panel title="Let family help you pay">
               <p>Send someone a link, and they can make one of these payments for you. They don’t need an account.</p>
               <Link href={`/bookings/${b.id}/pay/family`} className="tp-b tp-pale">Make a link</Link>
@@ -93,6 +105,9 @@ function Paid({ booking: b, returned, onSeen }: { booking: BookingView; returned
           <Panel title="Your price">
             <Facts rows={priceRows(b)} total={['Total', naira(b.price.total)]} />
             <p className="tp-soft">Fixed when you booked. Later changes to the package don’t affect you.</p>
+          </Panel>
+          <Panel title="Who holds your money">
+            <p>A licensed payment company takes each payment and sends the package price to {b.cohort.operatorName}. Hajjly never holds it.</p>
           </Panel>
           <Panel title="If you need to cancel">
             <RefundTerms booking={b} />
@@ -123,7 +138,7 @@ function PayNext({ booking: b }: { booking: BookingView }) {
     try {
       await checkout(all ? 'ALL' : 'NEXT', next.id, needsEmail ? email : undefined);
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
       setBusy(false);
     }
   };
@@ -180,13 +195,11 @@ function PlanRows({ booking: b }: { booking: BookingView }) {
 
 function PaymentRow({ bookingId, payment: p, amount, mark, label, tag, next }: { bookingId: string; payment?: PaymentRecordView; amount?: string; mark: string; label: string; tag?: string; next?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string>();
   const download = async () => {
-    setError(undefined);
     try {
       window.location.assign((await api<ReceiptLink>(`/bookings/${bookingId}/receipt?payment=${p!.id}`)).url);
     } catch (err) {
-      setError(errorText(err, 'Your receipt isn’t ready yet. Try again in a minute.'));
+      toast.error(errorText(err, 'Your receipt isn’t ready yet. Try again in a minute.'));
     }
   };
   return (
@@ -201,7 +214,6 @@ function PaymentRow({ bookingId, payment: p, amount, mark, label, tag, next }: {
       {open && p && (
         <div className="ui-rise tp-receipt">
           <Facts rows={[['Receipt number', p.receiptNumber ?? 'On its way'], ['Seat payment', naira(p.amount)], ['Transaction charge', naira(p.charge)], ['Interest', '₦0']]} />
-          {error && <Notice tone="error">{error}</Notice>}
           {p.receiptReady ? <button type="button" className="tp-link" onClick={download}>Download receipt</button> : <p className="tp-soft">The PDF is on its way.</p>}
         </div>
       )}
@@ -225,7 +237,6 @@ function MoreTime({ booking: b, dueDate }: { booking: BookingView; dueDate: stri
   const [reason, setReason] = useState('');
   const [payBy, setPayBy] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const asked = b.plan.timeRequest;
   const about = asked && (asked.dueDate === dueDate || (asked.status === 'APPROVED' && asked.payBy === dueDate)) ? asked : null;
@@ -234,13 +245,12 @@ function MoreTime({ booking: b, dueDate }: { booking: BookingView; dueDate: stri
     e.preventDefault();
     setBusy(true);
     setErrors({});
-    setError(undefined);
     try {
       queryClient.setQueryData(['booking', b.id], await api<BookingView>(`/bookings/${b.id}/time-requests`, { method: 'POST', body: { reason, payBy } }));
     } catch (err) {
       const fields = fieldErrors(err);
       if (fields) setErrors(fields);
-      else setError(errorText(err));
+      else toast.error(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -248,6 +258,7 @@ function MoreTime({ booking: b, dueDate }: { booking: BookingView; dueDate: stri
 
   return (
     <Panel title="Ask for more time">
+      <span id="more-time" />
       <div aria-live="polite" className="flex flex-col gap-4">
         {about?.status === 'PENDING' && <p><strong className="font-semibold">Request sent.</strong> Your payment is still due on {longDate(dueDate, false)} until you hear from us. We’ll reply by email.</p>}
         {about?.status === 'APPROVED' && <p><strong className="font-semibold">We said yes.</strong> You have until {longDate(about.payBy, false)} to make this payment.</p>}
@@ -267,7 +278,6 @@ function MoreTime({ booking: b, dueDate }: { booking: BookingView; dueDate: stri
               {errors.reason && <span id="reason-error" className="tp-error">{errors.reason}</span>}
             </label>
             <Field label="When can you pay?" type="date" min={dueDate} value={payBy} error={errors.payBy} onChange={(e) => setPayBy(e.target.value)} />
-            {error && <Notice tone="error">{error}</Notice>}
             <div className="tp-row">
               <Button type="submit" className="tp-dark" loading={busy} disabled={!reason.trim() || !payBy}>Send request</Button>
               <button type="button" className="tp-link" onClick={() => setForm(false)}>Not now</button>

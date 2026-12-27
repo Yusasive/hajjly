@@ -6,16 +6,18 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { useHelpSender, useOnline, useSiteStatus } from '@/lib/care';
 import { forgetTrip } from '@/lib/offline';
 import { T, TEXT_ZOOM, usePrefs } from '@/lib/prefs';
 import { homeFor } from '@/lib/routing';
 import { useMe } from '@/lib/session';
 import { pickBooking, useBookings, wasPaid } from '@/lib/traveller';
 import { LogoLink } from './brand/logo';
+import { PortalTopBar } from './portal-top-bar';
 import { Avatar } from './traveller/avatar';
 import { Icon, type IconName } from './traveller/ui';
 
-const TRAVELLER_PREFIXES = ['/bookings', '/account', '/notifications', '/support'];
+const TRAVELLER_PREFIXES = ['/bookings', '/account', '/notifications', '/support', '/payments', '/documents'];
 
 export function isTravellerPortalRoute(pathname: string): boolean {
   return TRAVELLER_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -47,6 +49,9 @@ export function TravellerShell({ children }: { children: ReactNode }) {
 
   const prefs = usePrefs();
   const bookings = useBookings(isPortal && isTraveller);
+  const status = useSiteStatus(isPortal && isTraveller).data;
+  const online = useOnline();
+  useHelpSender(isPortal && isTraveller);
   const notices = useQuery({ queryKey: ['notices'], queryFn: () => api<NoticeList>('/notifications'), enabled: isPortal && !!user, refetchInterval: 30_000, refetchOnWindowFocus: true });
 
   if (!isPortal) return <>{children}</>;
@@ -72,12 +77,14 @@ export function TravellerShell({ children }: { children: ReactNode }) {
       items.push({ href: `${base}/documents`, label: 'Documents', icon: 'documents', on: pathname === `${base}/documents` });
       items.push({ href: base!, label: 'My trip', short: 'Trip', icon: 'trip', on: !!base && pathname.startsWith(base) && !/\/(pay|time|documents)/.test(pathname.slice(base.length)) });
     }
-  } else if (urlId) home.on = true; // before a seat is paid, its page is part of Home
+  } else if (isTraveller) {
+    // Nothing to pay or send yet: these say what will be here, and when.
+    items.push({ href: '/payments', label: 'Payments', icon: 'payments', on: pathname === '/payments' }, { href: '/documents', label: 'Documents', icon: 'documents', on: pathname === '/documents' });
+    if (urlId) home.on = true; // before a seat is paid, its page is part of Home
+  }
   if (isTraveller) items.push({ href: '/support', label: 'Messages', icon: 'messages', on: pathname.startsWith('/support') });
 
   const unread = notices.data?.unread ?? 0;
-  const badge = unread > 0 && <span key={unread} className="tp-count ui-pop" aria-hidden="true">{unread > 9 ? '9+' : unread}</span>;
-  const bellLabel = unread ? `Notifications, ${unread} unread` : 'Notifications';
   const name = [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email || 'Traveller';
 
   return (
@@ -91,11 +98,6 @@ export function TravellerShell({ children }: { children: ReactNode }) {
               <T>{n.label}</T>
             </Link>
           ))}
-          <Link href="/notifications" className="tp-nav" aria-label={bellLabel} aria-current={pathname === '/notifications' ? 'page' : undefined}>
-            <Icon name="bell" />
-            <T>Notifications</T>
-            {badge}
-          </Link>
         </nav>
         {isTraveller && (
           <Link href="/account" className="tp-me">
@@ -109,16 +111,18 @@ export function TravellerShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="tp-col">
-        <header className="tp-bar">
-          <LogoLink width={120} />
-          <span>
-            <Link href="/notifications" className="tp-bell" aria-label={bellLabel}>
-              <Icon name="bell" size={24} />
-              {badge}
-            </Link>
-            {isTraveller && <Link href="/account" aria-label="Your profile"><Avatar user={user} /></Link>}
-          </span>
-        </header>
+        <PortalTopBar
+          user={user}
+          homeHref={homeFor(user)}
+          workspaceLabel="Traveller"
+          subtitle="Traveller"
+          profileHref={isTraveller ? '/account' : homeFor(user)}
+          profileLabel="Your profile"
+          notificationsHref="/notifications"
+          unread={unread}
+        />
+        {isTraveller && !online && <p className="tp-notice tp-offline" role="status"><strong>You’re offline.</strong> You can still read your trip, travel pack and Umrah guide if you saved them. Payments and messages need the internet.</p>}
+        {[...(status?.pause ? [status.pause] : []), ...(status?.notices ?? [])].map((n) => <p key={n.id} className="tp-notice" role="status"><strong>Notice from Hajjly.</strong> {n.text}</p>)}
         <div className="tp-area">{children}</div>
         <nav className="tp-tabs" aria-label="Dashboard">
           {items.map((n) => (

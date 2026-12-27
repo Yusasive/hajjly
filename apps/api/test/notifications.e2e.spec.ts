@@ -4,7 +4,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import request from 'supertest';
 import type { WhatsAppMessage } from '../src/integrations/messaging/whatsapp.provider';
-import { BookingsService, MovesService, PlansService } from '../src/modules/booking';
+import { BookingsService, MovesService, PlansService, WaitingListService } from '../src/modules/booking';
 import { NotificationJobs, NotificationsService } from '../src/modules/engagement';
 import { SessionService } from '../src/modules/identity/auth/session.service';
 import { RefundsService } from '../src/modules/money';
@@ -256,7 +256,34 @@ describe('Notifications (M6)', () => {
     await app.get(MovesService).moveOverdue();
     await deliverAll();
 
-    const ours = [t, other, c, unpaid, helped.who, carer.who, mover.who, chooser.who, ...applicants].map((x) => x.user.id).concat([operatorUserId, adminUserId]);
+    // A full trip’s waiting list, a payment pause, a complaint, urgent help, and an account someone wants closed.
+    const small = await makeCohort();
+    await prisma.cohort.update({ where: { id: small.id }, data: { capacity: 1 } });
+    const [seated, waiter, tooLate] = [await traveller(), await traveller(), await traveller()];
+    const taken = (await seated.post(`/cohorts/${small.id}/reservations`)).body;
+    for (const w of [waiter, tooLate]) expect((await w.post(`/cohorts/${small.id}/waiting-list`)).status).toBe(201);
+    await deliverAll();
+    await seated.post(`/bookings/${taken.id}/cancel`, {});
+    await app.get(WaitingListService).sweep();
+    await deliverAll();
+    await prisma.cohort.update({ where: { id: small.id }, data: { paymentDeadline: new Date(Date.now() - 1000) } });
+    await app.get(WaitingListService).sweep();
+    await admin.post('/staff/notices', { kind: 'PAYMENT_PAUSE', text: 'Our payment partner is fixing a problem.' });
+    await waiter.post('/site-status/tell-me');
+    const pause = await prisma.siteNotice.findFirstOrThrow({ where: { kind: 'PAYMENT_PAUSE', endedAt: null } });
+    await admin.post(`/staff/notices/${pause.id}/end`);
+    await deliverAll();
+    const complaint = (await waiter.post('/complaints', { about: 'HAJJLY', body: 'Two reminders on the same day.' })).body;
+    expect((await admin.post(`/staff/complaints/${complaint.id}/answer`, { answer: 'You’re right, and we’ve fixed it.' })).status).toBe(200);
+    await tooLate.post('/me/close-account');
+    const away = helped.who;
+    await prisma.cohort.update({ where: { id: (await prisma.booking.findUniqueOrThrow({ where: { id: helped.id } })).cohortId }, data: { departureDate: days(-1), returnDate: days(9) } });
+    const urgent = await away.post(`/bookings/${helped.id}/urgent-help`, { requestId: randomUUID(), kind: 'OTHER', askedAt: new Date().toISOString() });
+    expect(urgent.status).toBe(201);
+    expect((await admin.post(`/urgent-cases/${urgent.body.id}/take`)).status).toBe(200);
+    await deliverAll();
+
+    const ours = [seated, waiter, tooLate, t, other, c, unpaid, helped.who, carer.who, mover.who, chooser.who, ...applicants].map((x) => x.user.id).concat([operatorUserId, adminUserId]);
     const sent = await prisma.notification.findMany({ where: { userId: { in: ours } } });
     const recipients: Record<string, string> = {
       SEAT_HELD: t.user.id,
@@ -295,6 +322,16 @@ describe('Notifications (M6)', () => {
       OPERATOR_BOOKING_MOVED: operatorUserId,
       ADMIN_MOVE_TO_SETTLE: adminUserId,
       ADMIN_TIME_REQUEST: adminUserId,
+      WAITLIST_JOINED: waiter.user.id,
+      WAITLIST_SEAT: waiter.user.id,
+      WAITLIST_CLOSED: tooLate.user.id,
+      PAYMENTS_RESUMED: waiter.user.id,
+      COMPLAINT_RECEIVED: waiter.user.id,
+      COMPLAINT_ANSWERED: waiter.user.id,
+      URGENT_TAKEN: away.user.id,
+      STAFF_URGENT: adminUserId,
+      STAFF_COMPLAINT: adminUserId,
+      ADMIN_CLOSE_ACCOUNT: adminUserId,
     };
     for (const def of TEMPLATES as readonly TemplateDefinition[]) {
       const who = recipients[def.key];

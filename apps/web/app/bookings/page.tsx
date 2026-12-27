@@ -15,7 +15,7 @@ import { useMe } from '@/lib/session';
 import { isFinished, isPaidUp, journeyStep, mustChoose, pickBooking, useBookings, useDocuments, wasPaid } from '@/lib/traveller';
 
 const STATUS: Record<BookingView['status'], string> = { PENDING_APPROVAL: 'Being read', HELD: 'Seat held', PAID: 'Paid', EXPIRED: 'Released', CANCELLED: 'Cancelled', TRANSFERRED: 'Moved' };
-const statusOf = (b: BookingView) => (b.stage === 'VISA_REFUSED' && b.status === 'PAID' ? 'Visa refused' : mustChoose(b) ? 'Choose a trip' : b.status === 'PAID' && !isPaidUp(b) ? 'Paying' : STATUS[b.status]);
+const statusOf = (b: BookingView) => (b.stage === 'VISA_REFUSED' && b.status === 'PAID' ? 'Visa refused' : mustChoose(b) ? 'Choose a trip' : b.waiting ? 'Waiting list' : b.status === 'PAID' && !isPaidUp(b) ? 'Paying' : STATUS[b.status]);
 
 /** Home: whatever matters most right now, for the booking that matters most. */
 export default function HomePage() {

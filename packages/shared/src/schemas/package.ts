@@ -43,6 +43,12 @@ export type ChecklistItem = z.output<typeof checklistItemSchema>;
 // that only renamed a package would reset its checklist. Defaults go on create only.
 const packageFields = {
   name: z.string().trim().min(3).max(120),
+  originCity: z.string().trim().max(80).optional(),
+  airline: z.string().trim().max(120).optional(),
+  madinahHotel: z.string().trim().max(160).optional(),
+  madinahNights: z.number().int().min(0).max(30).optional(),
+  makkahHotel: z.string().trim().max(160).optional(),
+  makkahNights: z.number().int().min(0).max(30).optional(),
   inclusions: z.array(inclusionSchema).min(1).max(20),
   /** Operator's package price in kobo. The Hajjly service fee is set separately by admin. */
   priceMinor: minorAmount.refine((v) => BigInt(v) > 0n, 'The price must be more than zero.'),
@@ -69,6 +75,12 @@ export interface PackageView {
   operatorId: string;
   operatorName: string;
   name: string;
+  originCity: string | null;
+  airline: string | null;
+  madinahHotel: string | null;
+  madinahNights: number | null;
+  makkahHotel: string | null;
+  makkahNights: number | null;
   inclusions: Inclusion[];
   priceMinor: string;
   serviceFeeMinor: string;

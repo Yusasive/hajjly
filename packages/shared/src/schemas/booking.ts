@@ -170,6 +170,12 @@ export interface BookingView {
   /** Whose seat this is: mine, or family I look after. */
   traveller: { name: string; mine: boolean; relation: string | null };
   keepTogether: boolean;
+  /** Set while they wait for a seat. Position 1 is next. */
+  waiting: { position: number; of: number; since: string } | null;
+  /** This held seat came from the waiting list. */
+  fromWaitingList: boolean;
+  /** The newest checkout, whatever became of it. */
+  lastPayment: { reference: string | null; failed: boolean; amount: Money; startedAt: string } | null;
   /** Application stage once paid (T-09). */
   stage: Stage | null;
   /** What the traveller should do next, in plain words (TRD 12.3). */
@@ -208,6 +214,7 @@ export interface CohortBookingRow {
 export function nextActionFor(status: BookingStatus, holdExpiresAt: string | null, applicationStatus?: ApplicationStatus, stage: Stage | null = null, operatorRejected = false): string {
   switch (status) {
     case 'PENDING_APPROVAL':
+      if (!applicationStatus) return 'You are on the waiting list. We will email you when a seat comes up.';
       return applicationStatus === 'WAITLISTED'
         ? 'The cohort is full right now. You are on the waitlist and we will tell you if a seat opens.'
         : 'Your application is being reviewed. We will let you know the decision.';
@@ -224,11 +231,17 @@ export function nextActionFor(status: BookingStatus, holdExpiresAt: string | nul
   }
 }
 
+/** Ways to pay on the payment partner's page. */
+export const PAY_CHANNELS = ['card', 'bank_transfer', 'ussd'] as const;
+export type PayChannel = (typeof PAY_CHANNELS)[number];
+
 /** Payment start (P-01). Email is needed for the receipt when the traveller signed up by phone. */
 export const initiatePaymentSchema = z.object({
   email: z.email().transform((v) => v.toLowerCase()).optional(),
   /** The next payment on the plan, or everything left. */
   pay: z.enum(['NEXT', 'ALL']).default('NEXT'),
+  /** Only when they chose one, after a payment that didn't go through. */
+  channel: z.enum(PAY_CHANNELS).optional(),
 });
 
 export const verifyPaymentSchema = z.object({ reference: z.string().regex(/^[A-Za-z0-9.=-]{6,100}$/) });

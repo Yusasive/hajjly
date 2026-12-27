@@ -1,5 +1,7 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Patch, Post, Put, Req } from '@nestjs/common';
 import {
+  changeEmailSchema,
+  confirmEmailSchema,
   preferencesSchema,
   profileDetailsSchema,
   recordConsentSchema,
@@ -7,17 +9,20 @@ import {
   updateAvatarSchema,
   updateProfileSchema,
   type ActiveSessionView,
+  type CodeRequestResult,
   type DataExportResponse,
   type MeResponse,
   type MfaEnrolment,
   type RecoveryCodes,
   type TwoStepStatus,
 } from '@hajjly/shared';
+import type { Request } from 'express';
 import { ZodPipe } from '../../../platform/http/zod.pipe';
 import type { AuthUser } from '../auth/auth.types';
 import { AnyRole, CurrentUser, Roles } from '../auth/decorators';
 import { MfaService } from '../auth/mfa.service';
 import { SessionService } from '../auth/session.service';
+import { EmailChangeService } from './email-change.service';
 import { UsersService } from './users.service';
 
 @AnyRole()
@@ -27,6 +32,7 @@ export class UsersController {
     private readonly users: UsersService,
     private readonly sessions: SessionService,
     private readonly mfa: MfaService,
+    private readonly emails: EmailChangeService,
   ) {}
 
   @Get()
@@ -46,7 +52,6 @@ export class UsersController {
   }
 
   /** Language, text size, less data and listen buttons follow the account, not the device. */
-  @Roles('TRAVELLER')
   @Put('preferences')
   preferences(@CurrentUser() user: AuthUser, @Body(new ZodPipe(preferencesSchema)) body: ReturnType<typeof preferencesSchema.parse>): Promise<MeResponse> {
     return this.users.setPreferences(user.id, body);
@@ -56,6 +61,20 @@ export class UsersController {
   @Patch('avatar')
   updateAvatar(@CurrentUser() user: AuthUser, @Body(new ZodPipe(updateAvatarSchema)) body: ReturnType<typeof updateAvatarSchema.parse>): Promise<MeResponse> {
     return this.users.updateAvatar(user.id, body.avatarUrl);
+  }
+
+  @Roles('TRAVELLER')
+  @Post('email/start')
+  @HttpCode(HttpStatus.OK)
+  startEmailChange(@CurrentUser() user: AuthUser, @Body(new ZodPipe(changeEmailSchema)) body: ReturnType<typeof changeEmailSchema.parse>, @Req() req: Request): Promise<CodeRequestResult> {
+    return this.emails.start(user.id, body.email, req.ip);
+  }
+
+  @Roles('TRAVELLER')
+  @Post('email/confirm')
+  @HttpCode(HttpStatus.OK)
+  confirmEmailChange(@CurrentUser() user: AuthUser, @Body(new ZodPipe(confirmEmailSchema)) body: ReturnType<typeof confirmEmailSchema.parse>): Promise<MeResponse> {
+    return this.emails.confirm(user.id, user.sessionId, body);
   }
 
   @Post('consents')
@@ -82,9 +101,8 @@ export class UsersController {
     return this.sessions.revokeOwn(user.id, familyId);
   }
 
-  // Two-step sign-in is the traveller's choice. For staff and operators it is always on.
+  // Two-step sign-in is the traveller's choice. For staff and operators it is always on; operators can keep recovery codes.
 
-  @Roles('TRAVELLER')
   @Get('two-step')
   twoStep(@CurrentUser() user: AuthUser): Promise<TwoStepStatus> {
     return this.mfa.status(user.id);
@@ -104,7 +122,6 @@ export class UsersController {
     return { codes: await this.mfa.turnOn(user.id, body.code) };
   }
 
-  @Roles('TRAVELLER')
   @Post('two-step/recovery-codes')
   @HttpCode(HttpStatus.OK)
   async renewRecoveryCodes(@CurrentUser() user: AuthUser, @Body(new ZodPipe(twoStepCodeSchema)) body: ReturnType<typeof twoStepCodeSchema.parse>): Promise<RecoveryCodes> {

@@ -5,6 +5,7 @@ import type { PublishedEvent } from '../../platform/outbox/outbox.service';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import { BookingsService, paidTowards, PlansService, type BookingFileContext } from '../booking';
 import { UsersService } from '../identity';
+import { complaintNumber, visibleTo } from './complaints.service';
 
 /** One message to plan: who, which template, and its variables (path is the in-app link). */
 export interface PlannedNotice {
@@ -83,6 +84,24 @@ export class NotificationRules {
     'time_request.created',
     'time_request.approved',
     'time_request.declined',
+    'waitlist.joined',
+    'waitlist.seat_offered',
+    'payments.resumed',
+    'complaint.made',
+    'complaint.review_asked',
+    'complaint.answered',
+    'urgent.asked',
+    'urgent.taken',
+    'account.close_asked',
+    'cohort.broadcast_sent',
+    'traveller.chased',
+    'support.opened',
+    'escalation.created',
+    'worry.reported',
+    'worry.updated',
+    'approval.approved',
+    'approval.returned',
+    'dispute.responded',
   ] as const;
 
   async plan(e: PublishedEvent): Promise<PlannedNotice[]> {
@@ -137,6 +156,10 @@ export class NotificationRules {
         return b ? [this.toTraveller(b, 'SEAT_RELEASED', {}, `/cohorts/${b.cohort.slug}`)] : [];
       }
       case 'booking.cancelled': {
+        if (str('reason') === 'WAITLIST_CLOSED') {
+          const w = await this.booking(str('bookingId'));
+          return w && !w.applicationId ? [this.toTraveller(w, 'WAITLIST_CLOSED', {}, '/bookings')] : []; // an application's own notice covers it
+        }
         // Travellers who had paid were asked to choose instead (booking.cohort_choice).
         if (str('reason') !== 'COHORT_CANCELLED' || (str('from') !== 'PENDING_APPROVAL' && str('from') !== 'HELD')) return [];
         const b = await this.booking(str('bookingId'));
@@ -253,9 +276,113 @@ export class NotificationRules {
         const key = e.eventType === 'time_request.approved' ? 'MORE_TIME_APPROVED' : 'MORE_TIME_DECLINED';
         return [this.toTraveller(b, key, { ...vars, reason: r.note ?? 'Your batch’s plans don’t leave room to move this date.' }, `/bookings/${b.id}/time`)];
       }
+      case 'waitlist.joined':
+      case 'waitlist.seat_offered': {
+        const b = await this.booking(str('bookingId'));
+        if (!b || b.status !== (e.eventType === 'waitlist.joined' ? 'PENDING_APPROVAL' : 'HELD')) return [];
+        return [this.toTraveller(b, e.eventType === 'waitlist.joined' ? 'WAITLIST_JOINED' : 'WAITLIST_SEAT', e.eventType === 'waitlist.joined' ? {} : { amount: naira(b.totalMinor), holdExpiresAt: b.holdExpiresAt ? lagos(b.holdExpiresAt) : '' })];
+      }
+      case 'payments.resumed': {
+        const rows = await this.prisma.pauseAlert.findMany({ where: { noticeId: e.aggregateId } });
+        return rows.map(({ userId }) => ({ userId, templateKey: 'PAYMENTS_RESUMED', vars: { path: '/bookings' } }));
+      }
+      case 'complaint.made':
+      case 'complaint.review_asked':
+      case 'complaint.answered': {
+        const c = await this.prisma.complaint.findUnique({ where: { id: e.aggregateId } });
+        if (!c) return [];
+        const vars = { number: complaintNumber(c.number), answerBy: c.dueAt.toLocaleString('en-GB', { timeZone: 'Africa/Lagos', weekday: 'long', day: 'numeric', month: 'long' }) };
+        const mine = (templateKey: string) => ({ userId: c.userId, templateKey, vars: { ...vars, path: '/support/complaint' } });
+        if (e.eventType === 'complaint.answered') return [mine('COMPLAINT_ANSWERED')];
+        // Only staff who may open it hear about it.
+        const staff: string[] = [];
+        for (const role of ['ADMIN', 'AGENT'] as const) {
+          for (const id of await this.users.activeUserIds({ role })) if (role === 'ADMIN' || (await this.prisma.complaint.count({ where: { id: c.id, ...visibleTo({ id, role }) } }))) staff.push(id);
+        }
+        return [...(e.eventType === 'complaint.made' ? [mine('COMPLAINT_RECEIVED')] : []), ...staff.map((userId) => ({ userId, templateKey: 'STAFF_COMPLAINT', vars: { ...vars, path: '/staff/complaints' } }))];
+      }
+      case 'urgent.asked': {
+        const b = await this.booking(str('bookingId'));
+        if (!b) return [];
+        const vars = { travellerName: fullName(b.user), cohortTitle: b.cohort.title, bookingReference: b.reference };
+        const [admins, agents, operators] = [await this.users.activeUserIds({ role: 'ADMIN' }), await this.users.activeUserIds({ role: 'AGENT' }), await this.users.activeUserIds({ operatorId: b.cohort.package.operatorId })];
+        return [...[...admins, ...agents].map((userId) => ({ userId, path: '/staff/urgent' })), ...operators.map((userId) => ({ userId, path: '/operator/urgent' }))].map(({ userId, path }) => ({ userId, templateKey: 'STAFF_URGENT', vars: { ...vars, path } }));
+      }
+      case 'urgent.taken': {
+        const b = await this.booking(str('bookingId'));
+        const [staff] = await this.users.contacts([str('staffId') ?? '']);
+        return b ? [this.toTraveller(b, 'URGENT_TAKEN', { staffName: staff?.firstName ?? 'Someone from Hajjly' }, `/bookings/${b.id}/help`)] : [];
+      }
+      case 'account.close_asked': {
+        const [who] = await this.users.contacts([e.aggregateId]);
+        if (!who) return [];
+        return (await this.users.activeUserIds({ role: 'ADMIN' })).map((userId) => ({ userId, templateKey: 'ADMIN_CLOSE_ACCOUNT', vars: { travellerName: fullName(who), path: `/staff/support/${str('threadId') ?? ''}` } }));
+      }
       case 'support.staff_replied': {
         const userId = str('userId');
         return userId ? [{ userId, templateKey: 'SUPPORT_REPLY', vars: { subject: str('subject') ?? 'your request', path: `/support/${e.aggregateId}` } }] : [];
+      }
+      case 'support.opened': {
+        const staff = [...(await this.users.activeUserIds({ role: 'ADMIN' })), ...(await this.users.activeUserIds({ role: 'AGENT' }))];
+        return staff.map((userId) => ({
+          userId,
+          templateKey: 'STAFF_COMPLAINT',
+          vars: { number: 'Support thread', answerBy: 'today', path: `/staff/support/${e.aggregateId}` },
+        }));
+      }
+      case 'cohort.broadcast_sent': {
+        const broadcast = await this.prisma.cohortBroadcast.findUnique({ where: { id: e.aggregateId } });
+        if (!broadcast) return [];
+        const bookings = await this.prisma.booking.findMany({
+          where: { cohortId: broadcast.cohortId, status: 'PAID' },
+          select: { id: true, userId: true },
+          take: 500,
+        });
+        return bookings.map((b) => ({
+          userId: b.userId,
+          templateKey: 'SUPPORT_REPLY',
+          vars: { subject: broadcast.subject, path: `/bookings/${b.id}` },
+        }));
+      }
+      case 'traveller.chased': {
+        const userId = str('userId');
+        const bookingId = str('bookingId');
+        return userId && bookingId
+          ? [{ userId, templateKey: 'SUPPORT_REPLY', vars: { subject: 'Reminder: please complete your travel documents', path: `/bookings/${bookingId}/documents` } }]
+          : [];
+      }
+      case 'escalation.created': {
+        const admins = await this.users.activeUserIds({ role: 'ADMIN' });
+        const kind = str('kind') ?? 'Escalation';
+        return admins.map((userId) => ({
+          userId,
+          templateKey: 'ADMIN_TIME_REQUEST',
+          vars: { travellerName: 'Agent escalation', bookingReference: kind, amount: kind, dueDate: 'today', path: '/staff/decisions' },
+        }));
+      }
+      case 'worry.reported':
+      case 'worry.updated': {
+        const admins = await this.users.activeUserIds({ role: 'ADMIN' });
+        return admins.map((userId) => ({
+          userId,
+          templateKey: 'STAFF_COMPLAINT',
+          vars: { number: 'Private report', answerBy: 'today', path: '/staff/cases' },
+        }));
+      }
+      case 'approval.approved':
+      case 'approval.returned': {
+        const approval = await this.prisma.twoPersonApproval.findUnique({ where: { id: e.aggregateId }, select: { requestedById: true, title: true } });
+        if (!approval) return [];
+        const label = e.eventType === 'approval.approved' ? `Approved: ${approval.title}` : `Returned: ${approval.title}`;
+        return [{ userId: approval.requestedById, templateKey: 'SUPPORT_REPLY', vars: { subject: label, path: '/staff/approvals' } }];
+      }
+      case 'dispute.responded': {
+        const admins = await this.users.activeUserIds({ role: 'ADMIN' });
+        return admins.map((userId) => ({
+          userId,
+          templateKey: 'STAFF_COMPLAINT',
+          vars: { number: 'Bank dispute', answerBy: 'updated', path: '/staff/disputes' },
+        }));
       }
     }
     return [];

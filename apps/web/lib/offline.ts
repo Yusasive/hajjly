@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { forgetHelp } from './care';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
 const CACHE = 'hajjly-trip';
@@ -19,7 +20,7 @@ async function saveTrip(bookingId: string): Promise<void> {
   await navigator.serviceWorker.register('/sw.js');
   await navigator.serviceWorker.ready;
   const cache = await caches.open(CACHE);
-  const pages = ['/bookings', `/bookings/${bookingId}/pack`, `/bookings/${bookingId}/guide`];
+  const pages = ['/bookings', `/bookings/${bookingId}/pack`, `/bookings/${bookingId}/guide`, `/bookings/${bookingId}/help`];
   const data = ['/me', '/bookings', `/bookings/${bookingId}`, `/bookings/${bookingId}/trip`].map((p) => `${API_URL}${p}`);
   const assets = new Set(performance.getEntriesByType('resource').map((r) => r.name).filter((n) => n.startsWith(`${location.origin}/_next/static/`)));
   const get = async (url: string) => {
@@ -40,6 +41,7 @@ async function saveTrip(bookingId: string): Promise<void> {
 
 /** Takes the saved trip off this phone. Called when they sign out, so the next person cannot open it. */
 export async function forgetTrip(): Promise<void> {
+  forgetHelp();
   try {
     localStorage.removeItem(KEY);
     if (!canSave()) return;

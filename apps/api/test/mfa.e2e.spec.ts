@@ -65,6 +65,28 @@ describe('Staff and operator MFA (email code + TOTP)', () => {
     expect(reuse.status).toBe(401);
   });
 
+  it('operators keep recovery codes for a lost phone, but cannot turn two-step sign-in off', async () => {
+    const email = uniqueEmail('operator');
+    const operator = await prisma.operator.create({ data: { name: 'Lost Phone Travels', licenceNumber: `LP-${Date.now()}`, contactEmail: email, contactPhone: '+2348030000009', status: 'ACTIVE' } });
+    await prisma.user.create({ data: { email, role: 'OPERATOR', operatorId: operator.id, emailVerified: true, onboardedAt: new Date() } });
+    const { client, res: challenge } = await codeStep(email);
+    const { mfaToken } = challenge.body;
+    const { secret } = (await client.post('/auth/mfa/enrol', { mfaToken })).body;
+    expect((await client.post('/auth/mfa/verify', { mfaToken, code: totpNow(secret) })).status).toBe(200);
+
+    expect((await client.get('/me/two-step')).body).toEqual({ enabled: true, recoveryCodesLeft: 0 });
+    expect((await client.post('/me/two-step/recovery-codes', { code: totpNow(secret) })).status).toBe(400); // that code signed them in
+    const { codes } = (await client.post('/me/two-step/recovery-codes', { code: totpNow(secret, 1) })).body;
+    expect(codes).toHaveLength(8);
+    expect((await client.post('/me/two-step/off', { code: codes[0] })).status).toBe(403);
+    expect((await client.post('/me/two-step/start')).status).toBe(403);
+
+    const lost = await codeStep(email);
+    const signIn = await lost.client.post('/auth/mfa/verify', { mfaToken: lost.res.body.mfaToken, code: codes[0] });
+    expect(signIn.body).toMatchObject({ kind: 'SESSION', user: { role: 'OPERATOR' } });
+    expect((await lost.client.get('/me/two-step')).body).toEqual({ enabled: true, recoveryCodesLeft: 7 });
+  });
+
   it('an MFA challenge token is not a session', async () => {
     const email = uniqueEmail('agent');
     await prisma.user.create({ data: { email, role: 'AGENT', emailVerified: true } });

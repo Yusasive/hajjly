@@ -13,6 +13,7 @@ import { formatDateTime } from '@/lib/format';
 import { CohortForm } from '@/components/forms/cohort-form';
 import { api, ApiClientError, downloadFile, idempotencyKey } from '@/lib/api';
 import { useIsAdmin } from '@/lib/use-role';
+import { toast } from '@/lib/toast';
 
 export default function StaffCohort() {
   const { id } = useParams<{ id: string }>();
@@ -21,18 +22,16 @@ export default function StaffCohort() {
   const key = ['staff', 'cohort', id];
   const cohort = useQuery({ queryKey: key, queryFn: () => api<CohortAdminView>(`/staff/cohorts/${id}`) });
   const packages = useQuery({ queryKey: ['staff', 'packages'], queryFn: () => api<PackageView[]>('/staff/packages'), enabled: isAdmin });
-  const [message, setMessage] = useState<{ tone: 'error' | 'success'; text: string }>();
   const [busy, setBusy] = useState(false);
 
   const act = async (fn: () => Promise<CohortAdminView>, done: string) => {
     setBusy(true);
-    setMessage(undefined);
     try {
       queryClient.setQueryData(key, await fn());
-      setMessage({ tone: 'success', text: done });
+      toast.success(done);
     } catch (err) {
       const blockers = err instanceof ApiClientError ? (err.details.blockers as string[] | undefined) : undefined;
-      setMessage({ tone: 'error', text: blockers ? `${err instanceof Error ? err.message : ''} ${blockers.join(' ')}` : err instanceof Error ? err.message : 'Failed' });
+      toast.error(blockers ? `${err instanceof Error ? err.message : ''} ${blockers.join(' ')}` : err instanceof Error ? err.message : 'Failed');
     } finally {
       setBusy(false);
     }
@@ -72,9 +71,9 @@ export default function StaffCohort() {
               onClick={async () => {
                 try {
                   const r = await api<{ approved: number; skipped: number }>(`/staff/cohorts/${id}/refunds/approve`, { method: 'POST', headers: { 'idempotency-key': idempotencyKey() } });
-                  setMessage({ tone: 'success', text: `${r.approved} refund${r.approved === 1 ? '' : 's'} approved.${r.skipped ? ` ${r.skipped} need a different admin (you started them).` : ''}` });
+                  toast.success(`${r.approved} refund${r.approved === 1 ? '' : 's'} approved.${r.skipped ? ` ${r.skipped} need a different admin (you started them).` : ''}`);
                 } catch (err) {
-                  setMessage({ tone: 'error', text: err instanceof Error ? err.message : 'Failed' });
+                  toast.error(err instanceof Error ? err.message : 'Failed');
                 }
               }}
             >
@@ -95,7 +94,6 @@ export default function StaffCohort() {
         }
       />
       <div className="flex flex-col gap-6">
-        {message && <Notice tone={message.tone}>{message.text}</Notice>}
         <Blockers blockers={c.publishBlockers} />
         <CohortFacts cohort={c} />
 
@@ -129,7 +127,6 @@ function LiveEdits({ cohort, onSaved }: { cohort: CohortAdminView; onSaved: (v: 
   const [title, setTitle] = useState(cohort.title);
   const [invite, setInvite] = useState('');
   const [womens, setWomens] = useState('');
-  const [msg, setMsg] = useState<string>();
   return (
     <form
       className="flex flex-col gap-4 rounded-2xl border border-ink/10 bg-white p-6"
@@ -139,9 +136,9 @@ function LiveEdits({ cohort, onSaved }: { cohort: CohortAdminView; onSaved: (v: 
           onSaved(await api<CohortAdminView>(`/staff/cohorts/${cohort.id}`, { method: 'PATCH', body: { title, ...(invite ? { groupInviteUrl: invite } : {}), ...(womens ? { womensInviteUrl: womens } : {}) } }));
           setInvite('');
           setWomens('');
-          setMsg('Saved.');
+          toast.success('Saved.');
         } catch (err) {
-          setMsg(err instanceof Error ? err.message : 'Failed');
+          toast.error(err instanceof Error ? err.message : 'Failed');
         }
       }}
     >
@@ -150,7 +147,6 @@ function LiveEdits({ cohort, onSaved }: { cohort: CohortAdminView; onSaved: (v: 
       <Field label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
       <Field label="WhatsApp group invite link" type="url" placeholder={cohort.hasGroupInvite ? 'Set. Enter a new link to replace it.' : 'https://chat.whatsapp.com/…'} value={invite} onChange={(e) => setInvite(e.target.value)} hint="Stored encrypted. Shown only to travellers who asked to join, once their visa is approved." />
       <Field label="Women’s group invite link (optional)" type="url" placeholder={cohort.hasWomensInvite ? 'Set. Enter a new link to replace it.' : 'https://chat.whatsapp.com/…'} value={womens} onChange={(e) => setWomens(e.target.value)} hint="Add this only if a woman runs the group and checks who joins." />
-      {msg && <Notice>{msg}</Notice>}
       <Button type="submit">Save</Button>
     </form>
   );
@@ -161,17 +157,15 @@ function Hellos({ cohortId }: { cohortId: string }) {
   const queryClient = useQueryClient();
   const key = ['staff', 'hellos', cohortId];
   const list = useQuery({ queryKey: key, queryFn: () => api<HelloView[]>(`/staff/cohorts/${cohortId}/hellos`) });
-  const [error, setError] = useState<string>();
   if (!list.data?.length) return null;
   return (
     <section className="rounded-2xl border border-ink/10 bg-white p-6">
       <h2 className="mb-3 text-xl font-semibold">Hellos</h2>
-      {error && <Notice tone="error">{error}</Notice>}
       <ul className="divide-y divide-ink/10">
         {list.data.map((h) => (
           <li key={h.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
             <div><p className="font-medium">{h.name}{h.work && <span className="font-normal text-ink/70">, {h.work}</span>}</p><p>{h.body}</p></div>
-            <button type="button" className="text-sm font-medium text-pine underline" aria-label={`Take down ${h.name}’s message`} onClick={() => { if (confirm(`Take down ${h.name}’s message?`)) api(`/staff/hellos/${h.id}`, { method: 'DELETE' }).then(() => queryClient.invalidateQueries({ queryKey: key })).catch((err: Error) => setError(err.message)); }}>Take down</button>
+            <button type="button" className="text-sm font-medium text-pine underline" aria-label={`Take down ${h.name}’s message`} onClick={() => { if (confirm(`Take down ${h.name}’s message?`)) api(`/staff/hellos/${h.id}`, { method: 'DELETE' }).then(() => queryClient.invalidateQueries({ queryKey: key })).catch((err: Error) => toast.error(err.message)); }}>Take down</button>
           </li>
         ))}
       </ul>
@@ -190,7 +184,7 @@ function CohortBookings({ cohortId, isAdmin }: { cohortId: string; isAdmin: bool
         <button
           type="button"
           className="text-sm font-medium text-pine underline"
-          onClick={() => downloadFile(`/staff/cohorts/${cohortId}/manifest`, 'manifest.csv').catch((err: Error) => alert(err.message))}
+          onClick={() => downloadFile(`/staff/cohorts/${cohortId}/manifest`, 'manifest.csv').catch((err: Error) => toast.error(err.message))}
         >
           Download manifest (CSV)
         </button>
@@ -246,7 +240,7 @@ function OfflinePayment({ row, onClose, onDone }: { row: CohortBookingRow; onClo
       await api(`/staff/bookings/${row.id}/offline-payments`, { method: 'POST', body: form });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      toast.error(err instanceof Error ? err.message : 'Failed');
       setBusy(false);
     }
   };

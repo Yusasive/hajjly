@@ -43,5 +43,9 @@ const words: Record<string, string> = {
   'Send': 'Aika',
   'Save': 'Ajiye',
   'Saved': 'An ajiye',
+  'Departures': 'Tafiye-tafiye',
+  'Travellers': 'Matafiya',
+  'Payouts': 'Kuɗin da aka biya ku',
+  'Business': 'Kasuwanci',
 };
 export default words;

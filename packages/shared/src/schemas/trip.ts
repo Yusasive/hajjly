@@ -34,6 +34,12 @@ export const tripInfoSchema = z.object({
   meetingPoint: text(200).default(''),
   hajjlyPhone: phone.default(''),
   emergencyPhone: phone.default(''),
+  /** The group's travel insurance, if it has one. */
+  insurer: text(120).default(''),
+  policyNumber: text(60).default(''),
+  insurancePhone: phone.default(''),
+  /** The Nigerian mission in Saudi Arabia. */
+  missionPhone: phone.default(''),
   /** The scholar who checked the Umrah guide. Empty until someone has. */
   guideCheckedBy: text(120).default(''),
 });

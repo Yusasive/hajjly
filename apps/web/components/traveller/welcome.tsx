@@ -32,7 +32,7 @@ function Trip({ cohort: c }: { cohort: CohortSummary }) {
           <strong className="text-[22px] font-semibold">{naira(c.price.total)}</strong>
           <Link href={`/cohorts/${c.slug}`} className="tp-link" aria-label={`What’s included, ${c.title}`}>What’s included</Link>
         </div>
-        {c.seatsLeft > 0 ? <BookAction cohortId={c.id} slug={c.slug} access={c.access} bookable /> : <p className="font-medium">Full for now.</p>}
+        <BookAction cohortId={c.id} slug={c.slug} access={c.access} bookable={c.seatsLeft > 0} full={c.seatsLeft === 0} />
       </div>
     </section>
   );

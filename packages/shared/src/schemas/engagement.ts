@@ -65,7 +65,7 @@ export const newThreadSchema = z.object({
   bookingId: z.uuid().optional(),
 });
 
-export const replySchema = z.object({ body: z.string().trim().min(1).max(4000) });
+export const replySchema = z.object({ body: z.string().trim().min(1).max(4000), internal: z.boolean().optional() });
 
 export const updateThreadSchema = z.object({
   status: z.enum(SUPPORT_STATUSES).optional(),
@@ -76,6 +76,7 @@ export interface SupportMessageView {
   id: string;
   body: string;
   fromStaff: boolean;
+  internal?: boolean;
   senderName: string;
   createdAt: string;
 }
@@ -97,7 +98,7 @@ export interface SupportThreadView {
 // ------------------------------------------------------------------ Trip feedback
 
 const score = z.number().int().min(1).max(5);
-export const tripFeedbackSchema = z.object({ guide: score, hotels: score, transport: score, hajjly: score, comment: z.string().trim().max(2000).optional(), mayShare: z.boolean().default(false) });
+export const tripFeedbackSchema = z.object({ guide: score, hotels: score, transport: score, hajjly: score, comment: z.string().trim().max(2000).optional(), mayShare: z.boolean().default(false), contactMe: z.boolean().default(false), emailMe: z.boolean().default(false) });
 export type TripFeedbackInput = z.input<typeof tripFeedbackSchema>;
 export interface TripFeedbackState {
   /** Open once the traveller is home. */
@@ -114,6 +115,9 @@ export interface TripFeedbackView {
   hajjly: number;
   comment: string | null;
   mayShare: boolean;
+  /** They asked us to get back to them. */
+  contactMe: boolean;
+  email: string | null;
   createdAt: string;
 }
 

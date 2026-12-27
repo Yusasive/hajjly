@@ -1,0 +1,22 @@
+-- Additive performance indexes for foreign keys and high-traffic query paths.
+CREATE INDEX IF NOT EXISTS "Booking_userId_idx" ON "Booking"("userId");
+CREATE INDEX IF NOT EXISTS "Booking_roomId_idx" ON "Booking"("roomId");
+CREATE INDEX IF NOT EXISTS "Payment_bookingId_idx" ON "Payment"("bookingId");
+CREATE INDEX IF NOT EXISTS "Payment_status_paidAt_idx" ON "Payment"("status", "paidAt");
+CREATE INDEX IF NOT EXISTS "Refund_bookingId_idx" ON "Refund"("bookingId");
+CREATE INDEX IF NOT EXISTS "Refund_paymentId_idx" ON "Refund"("paymentId");
+CREATE INDEX IF NOT EXISTS "Refund_providerReference_idx" ON "Refund"("providerReference");
+CREATE INDEX IF NOT EXISTS "Message_threadId_idx" ON "Message"("threadId");
+CREATE INDEX IF NOT EXISTS "SupportThread_userId_idx" ON "SupportThread"("userId");
+CREATE INDEX IF NOT EXISTS "SupportThread_status_updatedAt_idx" ON "SupportThread"("status", "updatedAt");
+CREATE INDEX IF NOT EXISTS "Package_operatorId_idx" ON "Package"("operatorId");
+CREATE INDEX IF NOT EXISTS "Cohort_packageId_idx" ON "Cohort"("packageId");
+CREATE INDEX IF NOT EXISTS "Cohort_status_paymentDeadline_idx" ON "Cohort"("status", "paymentDeadline");
+CREATE INDEX IF NOT EXISTS "User_operatorId_idx" ON "User"("operatorId");
+CREATE INDEX IF NOT EXISTS "User_role_status_idx" ON "User"("role", "status");
+CREATE INDEX IF NOT EXISTS "Application_userId_idx" ON "Application"("userId");
+CREATE INDEX IF NOT EXISTS "TimeRequest_instalmentId_idx" ON "TimeRequest"("instalmentId");
+CREATE INDEX IF NOT EXISTS "Complaint_bookingId_idx" ON "Complaint"("bookingId");
+CREATE INDEX IF NOT EXISTS "Complaint_answeredAt_idx" ON "Complaint"("answeredAt");
+CREATE INDEX IF NOT EXISTS "Notification_channel_status_createdAt_idx" ON "Notification"("channel", "status", "createdAt");
+CREATE INDEX IF NOT EXISTS "AuditLog_action_createdAt_idx" ON "AuditLog"("action", "createdAt");

@@ -12,17 +12,20 @@ const INTRO: Record<string, string> = {
   '/account/family': 'Book for a parent, husband or wife, and look after everything from here.',
   '/account/support': 'Tell us what would make the trip easier. All of it is up to you.',
   '/account/display': 'Set this up the way that’s easiest for you. It follows you to any device you sign in on.',
+  '/account/security/email': 'It’s how you sign in and how we remind you, so we check it carefully.',
+  '/account/agreed': 'Everything you’ve said yes to. You can change your mind about anything marked as your choice.',
   '/account/activity': 'Everything that’s happened on your account, by you or by us.',
 };
-const TABS = [['/account', 'Details'], ['/account/family', 'Family'], ['/account/support', 'Support'], ['/account/display', 'Display'], ['/account/security', 'Security'], ['/account/activity', 'Activity']] as const;
+const TABS = [['/account', 'Details'], ['/account/family', 'Family'], ['/account/support', 'Support'], ['/account/display', 'Display'], ['/account/security', 'Security'], ['/account/agreed', 'Agreed'], ['/account/activity', 'Activity']] as const;
 
 export default function AccountLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const isOn = (href: string) => pathname === href || (href !== '/account' && pathname.startsWith(`${href}/`));
   return (
     <div className="tp-page">
-      <PageHead title="Your profile">{INTRO[pathname]}</PageHead>
+      <PageHead title={pathname === '/account/security/email' ? 'Change your email' : 'Your profile'}>{INTRO[pathname]}</PageHead>
       <nav aria-label="Profile sections" className="tp-pills">
-        {TABS.map(([href, label]) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : undefined}><T>{label}</T></Link>)}
+        {TABS.map(([href, label]) => <Link key={href} href={href} aria-current={isOn(href) ? 'page' : undefined}><T>{label}</T></Link>)}
       </nav>
       {children}
     </div>

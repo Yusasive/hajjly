@@ -13,6 +13,7 @@ import { StaffUsersService } from './users/staff-users.service';
 import { UserStatusStateMachine } from './users/user-status.state-machine';
 import { UsersController } from './users/users.controller';
 import { UsersService } from './users/users.service';
+import { EmailChangeService } from './users/email-change.service';
 
 @Module({
   imports: [
@@ -22,7 +23,7 @@ import { UsersService } from './users/users.service';
     }),
   ],
   controllers: [AuthController, UsersController, StaffUsersController],
-  providers: [EmailCodeService, SessionService, MfaService, UsersService, StaffUsersService, UserStatusStateMachine, AuthGuard, RolesGuard, CsrfGuard],
-  exports: [AuthGuard, RolesGuard, CsrfGuard, MfaService, SessionService, UsersService, StaffUsersService],
+  providers: [EmailCodeService, SessionService, MfaService, UsersService, EmailChangeService, StaffUsersService, UserStatusStateMachine, AuthGuard, RolesGuard, CsrfGuard],
+  exports: [AuthGuard, RolesGuard, CsrfGuard, MfaService, SessionService, UsersService, EmailChangeService, StaffUsersService],
 })
 export class IdentityModule {}

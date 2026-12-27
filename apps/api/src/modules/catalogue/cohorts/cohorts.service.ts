@@ -87,6 +87,7 @@ export class CohortsService {
         data: {
           packageId: pkg.id,
           title: input.title,
+          originCity: input.originCity ?? pkg.originCity ?? null,
           slug: slugify(input.title, input.departureDate),
           communityTag: tagIn(input.communityTag),
           access: input.access,
@@ -150,6 +151,7 @@ export class CohortsService {
         where: { id },
         data: {
           title: input.title,
+          originCity: input.originCity,
           communityTag: input.communityTag === undefined ? undefined : tagIn(input.communityTag),
           access: input.access,
           packageId: input.packageId,
@@ -385,6 +387,7 @@ function toAdminView(c: FullCohort, now: Date): CohortAdminView {
     ...toSummary(fromFull(c)),
     packageId: c.packageId,
     operatorId: c.package.operatorId,
+    originCity: c.originCity ?? c.package.originCity ?? null,
     minimumSize: c.minimumSize,
     seatsTaken: c.seatsTaken,
     seatsPaid: c.seatsPaid,

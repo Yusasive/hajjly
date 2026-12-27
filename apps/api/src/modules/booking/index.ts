@@ -7,7 +7,9 @@ export { BookingsService, isRefundable, type BookingFileContext } from './bookin
 export { BookingTimers, REMINDER_HOURS } from './booking-timers';
 export { HoldSweeper, SWEEP_ALERT_THRESHOLD } from './hold-sweeper';
 export { BOOKING_TRANSITIONS, holdExpiry } from './booking.state-machine';
+export { PausesService } from './pauses.service';
+export { WaitingListService } from './waiting-list.service';
 export { MovesService } from './moves.service';
 export { PlansService, paidTowards } from './plans.service';
 export { PlanSweeper } from './plan-sweeper';
-export { lagosDate } from './dates';
+export { addDays, endOfLagosDay, lagosDate } from './dates';

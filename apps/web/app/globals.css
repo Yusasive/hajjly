@@ -35,3 +35,16 @@ h2,
 h3 {
   @apply font-serif tracking-tight;
 }
+
+/* The answer to an action, at the top so a phone keyboard or the tab bar never covers it. */
+.ui-toasts { position: fixed; z-index: 60; inset-inline: 16px; top: calc(16px + env(safe-area-inset-top)); display: flex; flex-direction: column; align-items: center; pointer-events: none; }
+.ui-toast {
+  pointer-events: auto; display: flex; align-items: flex-start; gap: 8px; box-sizing: border-box; max-width: 460px; padding: 12px 8px 12px 20px; border-radius: 18px;
+  font-family: var(--font-outfit), var(--font-outfit-ext), ui-sans-serif, system-ui, sans-serif;
+  font-size: 14.5px; line-height: 1.45; font-weight: 400; overflow-wrap: anywhere; box-shadow: 0 14px 40px rgb(6 34 42 / 0.24);
+}
+.ui-toast p { margin: 0; padding-block: 10px; min-width: 0; max-height: 40dvh; overflow-y: auto; }
+.ui-toast button { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; cursor: pointer; }
+.ui-toast button:focus-visible { outline: 3px solid currentColor; outline-offset: -4px; }
+.ui-toast-success { background: #0b3c49; color: #fcfdfd; }
+.ui-toast-error { background: #fff1ea; color: #7d2d0c; box-shadow: inset 0 0 0 1.5px #d98d68, 0 14px 40px rgb(6 34 42 / 0.24); }

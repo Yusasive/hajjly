@@ -357,7 +357,30 @@ describe('Documents and tracking (M5)', () => {
 
     expect((await ops.post(`/operator/bookings/${b.bookingId}/stage`, { stage: 'SENT_TO_OPERATOR' })).status).toBe(409); // no stage yet
     expect((await ops.post(`/operator/bookings/${a.bookingId}/stage`, { stage: 'UNDER_REVIEW' })).status).toBe(403);
+    // Only paid travellers on a trip people apply for wait for the operator's answer.
+    const toConfirm = async () => (await ops.get(`/operator/travellers?cohortId=${cohort.id}`)).body.filter((r: { needsConfirming: boolean }) => r.needsConfirming).map((r: { bookingId: string }) => r.bookingId).sort();
+    const { access } = await prisma.cohort.findUniqueOrThrow({ where: { id: cohort.id } });
+    await prisma.cohort.update({ where: { id: cohort.id }, data: { access: 'OPEN' } });
+    expect(await toConfirm()).toEqual([]);
+    await prisma.cohort.update({ where: { id: cohort.id }, data: { access: 'APPLICATION' } });
+    await prisma.booking.update({ where: { id: b.bookingId }, data: { status: 'HELD' } });
+    expect(await toConfirm()).toEqual([a.bookingId]);
+    await prisma.booking.update({ where: { id: b.bookingId }, data: { status: 'PAID' } });
+    expect(await toConfirm()).toEqual([a.bookingId, b.bookingId].sort());
+    // Operators see Hajjly's notices, but cannot ask to be told when payments start again.
+    expect((await ops.get('/site-status')).body).toEqual({ notices: [], pause: null });
+    expect((await ops.post('/site-status/tell-me')).status).toBe(403);
+    // Language, text size and listen buttons are the operator's own to choose.
+    const preferences = { language: 'ha', textSize: 'LARGE', lessData: false, listen: true };
+    expect((await ops.put('/me/preferences', preferences)).body.preferences).toEqual(preferences);
+    expect((await ops.get('/me')).body.preferences).toEqual(preferences);
     expect((await ops.post(`/operator/bookings/${a.bookingId}/decision`, { decision: 'CONFIRM' })).body.operatorDecision).toMatchObject({ decision: 'CONFIRMED' });
+    expect(await toConfirm()).toEqual([b.bookingId]);
+    await prisma.cohort.update({ where: { id: cohort.id }, data: { access } });
+    // A giver-up's refund follows the terms they accepted, so operators are not asked what they spent.
+    await prisma.booking.update({ where: { id: b.bookingId }, data: { status: 'CANCELLED' } });
+    expect((await ops.get('/operator/home')).body.waiting.map((w: { kind: string }) => w.kind)).not.toContain('CANCELLATION_COSTS');
+    await prisma.booking.update({ where: { id: b.bookingId }, data: { status: 'PAID' } });
     for (const stage of ['VISA_PROCESSING', 'VISA_APPROVED', 'READY_TO_TRAVEL']) {
       const r = await ops.post(`/operator/bookings/${a.bookingId}/stage`, { stage });
       expect(r.body.stage).toBe(stage);

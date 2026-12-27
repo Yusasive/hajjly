@@ -1,7 +1,8 @@
 'use client';
 
 import type { ActiveSessionView } from '@hajjly/shared';
-import { Button, Notice } from '@hajjly/ui';
+import { Button } from '@hajjly/ui';
+import Link from 'next/link';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -11,6 +12,7 @@ import { api } from '@/lib/api';
 import { forgetTrip } from '@/lib/offline';
 import { formatDateTime } from '@/lib/format';
 import { meQueryKey, useMe } from '@/lib/session';
+import { toast } from '@/lib/toast';
 
 /** "Chrome on Android", or a plain fallback. Order matters: Edge and Chrome also say Safari. */
 function deviceName(ua: string | null): string {
@@ -26,18 +28,16 @@ export default function SecurityPage() {
   const queryClient = useQueryClient();
   const me = useMe();
   const sessions = useQuery({ queryKey: ['me', 'sessions'], queryFn: () => api<ActiveSessionView[]>('/me/sessions') });
-  const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string }>();
   const [busy, setBusy] = useState(false);
 
   const signOutOf = async (path: string, done: string) => {
     setBusy(true);
-    setMessage(undefined);
     try {
       await api<void>(path, { method: 'POST' });
-      setMessage({ tone: 'success', text: done });
+      toast.success(done);
       void queryClient.invalidateQueries({ queryKey: ['me', 'sessions'] });
     } catch (err) {
-      setMessage({ tone: 'error', text: errorText(err, 'We couldn’t sign that out. Try again.') });
+      toast.error(errorText(err, 'We couldn’t sign that out. Try again.'));
     } finally {
       setBusy(false);
     }
@@ -50,7 +50,7 @@ export default function SecurityPage() {
       queryClient.setQueryData(meQueryKey, null);
       router.replace('/');
     } catch (err) {
-      setMessage({ tone: 'error', text: errorText(err, 'We couldn’t sign you out. Try again.') });
+      toast.error(errorText(err, 'We couldn’t sign you out. Try again.'));
     }
   };
 
@@ -61,7 +61,7 @@ export default function SecurityPage() {
       <div>
       <Panel title="How you sign in">
         <ul className="tp-list">
-          <li className="tp-item"><div><strong className="font-semibold">A code by email, or Google</strong><br /><span className="tp-soft">{me.data?.email}</span></div></li>
+          <li className="tp-item"><div><strong className="font-semibold">A code by email, or Google</strong><br /><span className="tp-soft">{me.data?.email}</span></div><Link href="/account/security/email" className="tp-link">Change my email</Link></li>
         </ul>
         <p>There’s no password to steal or forget. We’ll never ask you for your code.</p>
       </Panel>
@@ -77,7 +77,6 @@ export default function SecurityPage() {
             </li>
           ))}
         </ul>
-        {message && <Notice tone={message.tone}>{message.text}</Notice>}
         <div className="tp-row">
           {devices.some((s) => !s.current) && <Button loading={busy} className="tp-dark" onClick={() => signOutOf('/me/sessions/revoke-all', 'Signed out of your other devices.')}>Sign out of the others</Button>}
           <button type="button" className="tp-link" onClick={signOut}>Sign out here</button>

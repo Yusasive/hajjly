@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { api, ApiClientError } from '@/lib/api';
 import { cohortName, dateRange, longDate, naira } from '@/lib/format';
 import { batchOf, messageLink, mustChoose, mustConfirm } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 import { GiveUpSeat } from './give-up-seat';
 import { kobo, PlanPicker, usePlan } from './plan';
 import { errorText, Facts, Loading, PageHead, Panel } from './ui';
@@ -80,16 +81,14 @@ export function Terms({ booking: b, trip: t, onDone, onGone }: { booking: Bookin
   const back = Math.max(0, paid - total);
   const state = usePlan(left, t.firstPaymentDate, t.finalPaymentDate, 4);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
 
   const confirm = async () => {
     setBusy(true);
-    setError(undefined);
     try {
       const moved = await api<BookingView>(`/bookings/${b.id}/move`, { method: 'POST', body: { cohortId: t.cohortId, termsVersion: t.termsVersion, plan: left ? state.plan.choice : { payments: 1 } } });
       onDone(moved);
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
       setBusy(false);
       if (err instanceof ApiClientError && err.status === 409) onGone();
     }
@@ -100,7 +99,6 @@ export function Terms({ booking: b, trip: t, onDone, onGone }: { booking: Bookin
       <Panel title={left ? `Your new dates, by ${longDate(t.finalPaymentDate, false)}` : 'Nothing more to pay'}>
         {left ? <PlanPicker state={state} label="How many payments for what’s left?" max={6} /> : <p>What you’ve paid covers this trip.{back > 0 && ` We’ll send ${kobo(back)} back to the card or account you paid from.`}</p>}
         <p>By going ahead you accept this trip’s price, dates and terms. <Link href={`/cohorts/${t.slug}`} className="font-semibold underline">Read about the trip</Link></p>
-        {error && <Notice tone="error">{error}</Notice>}
         <Button loading={busy} onClick={confirm}>{!t.current ? 'Take this seat' : left ? 'Confirm my new dates' : 'Confirm my seat'}</Button>
       </Panel>
       <Panel title="What it costs">

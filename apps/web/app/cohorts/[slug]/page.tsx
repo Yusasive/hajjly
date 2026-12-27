@@ -134,7 +134,7 @@ export default async function CohortPage({ params }: Params) {
               <dd>{money(cohort.price.total)}</dd>
             </div>
           </dl>
-          <BookAction cohortId={cohort.id} slug={cohort.slug} access={cohort.access} bookable={bookable || (cohort.access === 'APPLICATION' && cohort.status === 'FULL')} />
+          <BookAction cohortId={cohort.id} slug={cohort.slug} access={cohort.access} bookable={bookable} full={cohort.status === 'FULL'} />
           <p className="hb-soft text-[17px]">
             {cohort.access === 'APPLICATION'
               ? `No payment yet. An agent reads every application, and if you’re approved we hold your seat for ${cohort.holdHours} hours.`

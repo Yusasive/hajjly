@@ -1,10 +1,12 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import type { tripFeedbackSchema, TripFeedbackState, TripFeedbackView } from '@hajjly/shared';
+import { CONSENT_VERSIONS, type tripFeedbackSchema, type TripFeedbackState, type TripFeedbackView } from '@hajjly/shared';
 import type { z } from 'zod';
 import { ApiError } from '../../platform/http/api-error';
+import { AuditService } from '../../platform/audit/audit.service';
 import { PrismaService } from '../../platform/prisma/prisma.service';
 import { BookingsService, lagosDate, mayAct } from '../booking';
+import { UsersService } from '../identity';
 
 /** How the trip went: once per booking, from the day they get home. */
 @Injectable()
@@ -12,6 +14,8 @@ export class FeedbackService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly bookings: BookingsService,
+    private readonly users: UsersService,
+    private readonly audit: AuditService,
   ) {}
 
   async state(userId: string, bookingId: string, now = new Date()): Promise<TripFeedbackState> {
@@ -24,13 +28,26 @@ export class FeedbackService {
   async give(userId: string, bookingId: string, input: z.output<typeof tripFeedbackSchema>): Promise<TripFeedbackState> {
     const { open } = await this.state(userId, bookingId);
     if (!open) throw new ApiError('CONFLICT', 'You can tell us about your trip once you’re home.', HttpStatus.CONFLICT);
+    const { emailMe, ...answers } = input;
     try {
-      await this.prisma.tripFeedback.create({ data: { bookingId, ...input, comment: input.comment || null } });
+      await this.prisma.tripFeedback.create({ data: { bookingId, ...answers, comment: input.comment || null } });
     } catch (err) {
       if (!(err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002')) throw err;
       throw new ApiError('CONFLICT', 'You’ve already told us about this trip. Thank you.', HttpStatus.CONFLICT);
     }
+    if (emailMe) await this.users.recordConsent(userId, { type: 'MARKETING', version: CONSENT_VERSIONS.MARKETING, granted: true });
     return { open, given: true };
+  }
+
+  /** Changing your mind about the review being on the website. */
+  async share(userId: string, bookingId: string, mayShare: boolean): Promise<TripFeedbackState> {
+    const state = await this.state(userId, bookingId);
+    if (!state.given) throw new ApiError('CONFLICT', 'You haven’t told us about this trip yet.', HttpStatus.CONFLICT);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.tripFeedback.update({ where: { bookingId }, data: { mayShare } });
+      await this.audit.record(tx, { action: mayShare ? 'REVIEW_SHARED' : 'REVIEW_TAKEN_BACK', entityType: 'Booking', entityId: bookingId });
+    });
+    return state;
   }
 
   async list(): Promise<TripFeedbackView[]> {
@@ -45,6 +62,8 @@ export class FeedbackService {
       hajjly: r.hajjly,
       comment: r.comment,
       mayShare: r.mayShare,
+      contactMe: r.contactMe,
+      email: r.contactMe ? r.booking.user.email : null,
       createdAt: r.createdAt.toISOString(),
     }));
   }

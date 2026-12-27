@@ -10,6 +10,7 @@ import { ConfirmAction, errorText, Loading, PageHead, Panel, Pills, Tag } from '
 import { api } from '@/lib/api';
 import { longDate, naira, weekday } from '@/lib/format';
 import { lagosToday, useBooking } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 
 /** One payment, paid by someone who doesn't need an account. */
 export default function FamilyPays() {
@@ -71,7 +72,7 @@ function MakeLink({ booking: b, open, first }: { booking: BookingView; open: Boo
       await queryClient.invalidateQueries({ queryKey: ['booking', b.id, 'links'] });
       setForName('');
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -98,14 +99,13 @@ function MakeLink({ booking: b, open, first }: { booking: BookingView; open: Boo
 function LinkCard({ bookingId, link: l }: { bookingId: string; link: PaymentLinkView }) {
   const queryClient = useQueryClient();
   const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<string>();
   const text = l.note ? `${l.note} ${l.url}` : l.url;
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(l.url);
       setCopied(true);
     } catch {
-      setError('We couldn’t copy it. Press and hold the link to copy it yourself.');
+      toast.error('We couldn’t copy it. Press and hold the link to copy it yourself.');
     }
   };
   const off = async () => {
@@ -113,7 +113,7 @@ function LinkCard({ bookingId, link: l }: { bookingId: string; link: PaymentLink
       await api(`/payment-links/${l.id}`, { method: 'DELETE' });
       await queryClient.invalidateQueries({ queryKey: ['booking', bookingId, 'links'] });
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     }
   };
   return (
@@ -140,7 +140,6 @@ function LinkCard({ bookingId, link: l }: { bookingId: string; link: PaymentLink
           <ConfirmAction label="Turn the link off" question="Turn this link off? Nobody will be able to pay with it." yes="Yes, turn it off" no="Keep it on" onConfirm={off} />
         </>
       )}
-      {error && <Notice tone="error">{error}</Notice>}
     </Panel>
   );
 }

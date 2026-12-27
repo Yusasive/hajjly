@@ -1,10 +1,11 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { User } from '@prisma/client';
-import { createHash, randomInt, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomInt, randomUUID } from 'node:crypto';
 import Redis from 'ioredis';
 import type { MfaEnrolment, TwoStepStatus } from '@hajjly/shared';
 import { AuditService } from '../../../platform/audit/audit.service';
+import { APP_CONFIG, type AppConfig } from '../../../platform/config/config';
 import { FieldCipher } from '../../../platform/crypto/field-cipher';
 import { ApiError } from '../../../platform/http/api-error';
 import { PrismaService } from '../../../platform/prisma/prisma.service';
@@ -23,7 +24,12 @@ const MAX_ATTEMPTS = 5;
 const RECOVERY_CODES = 8;
 /** No 0/O or 1/I: they are copied by hand. */
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const hashRecovery = (userId: string, code: string) => createHash('sha256').update(`${userId}:${code.replace('-', '').toUpperCase()}`).digest('hex');
+const normalizeRecovery = (code: string) => code.replace(/-/g, '').toUpperCase();
+const hashRecoveryHmac = (pepper: string, userId: string, code: string) =>
+  createHmac('sha256', pepper).update(`${userId}:${normalizeRecovery(code)}`).digest('hex');
+/** Legacy unpeppered SHA-256 format kept only as a verification fallback for pre-existing codes. */
+const hashRecoveryLegacy = (userId: string, code: string) =>
+  createHash('sha256').update(`${userId}:${normalizeRecovery(code)}`).digest('hex');
 
 const invalid = (message = 'That code is not right.') => new ApiError('MFA_INVALID', message, HttpStatus.BAD_REQUEST);
 
@@ -39,6 +45,7 @@ export class MfaService {
     private readonly jwt: JwtService,
     private readonly cipher: FieldCipher,
     private readonly audit: AuditService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
@@ -158,20 +165,24 @@ export class MfaService {
   }
 
   private async useRecoveryCode(user: User, code: string): Promise<void> {
-    const hash = hashRecovery(user.id, code);
+    const hmacHash = hashRecoveryHmac(this.config.OTP_PEPPER, user.id, code);
+    const legacyHash = hashRecoveryLegacy(user.id, code);
     await this.prisma.$transaction(async (tx) => {
       // One statement, so two sign-ins cannot both use the same code.
-      const used = await tx.$executeRaw`UPDATE "User" SET "mfaRecovery" = array_remove("mfaRecovery", ${hash}), "updatedAt" = now() WHERE id = ${user.id}::uuid AND ${hash} = ANY("mfaRecovery")`;
-      if (!used) throw invalid();
+      const usedHmac = await tx.$executeRaw`UPDATE "User" SET "mfaRecovery" = array_remove("mfaRecovery", ${hmacHash}), "updatedAt" = now() WHERE id = ${user.id}::uuid AND ${hmacHash} = ANY("mfaRecovery")`;
+      if (!usedHmac) {
+        const usedLegacy = await tx.$executeRaw`UPDATE "User" SET "mfaRecovery" = array_remove("mfaRecovery", ${legacyHash}), "updatedAt" = now() WHERE id = ${user.id}::uuid AND ${legacyHash} = ANY("mfaRecovery")`;
+        if (!usedLegacy) throw invalid();
+      }
       await this.audit.record(tx, { action: 'TWO_STEP_RECOVERY_USED', entityType: 'User', entityId: user.id, actorId: user.id, actorRole: user.role });
     });
   }
 
   private async saveRecoveryCodes(userId: string, action: string, extra: { mfaSecret?: string } = {}): Promise<string[]> {
-    const part = () => Array.from({ length: 4 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
+    const part = () => Array.from({ length: 5 }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
     const codes = Array.from({ length: RECOVERY_CODES }, () => `${part()}-${part()}`);
     await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({ where: { id: userId }, data: { ...extra, mfaRecovery: codes.map((c) => hashRecovery(userId, c)) } });
+      await tx.user.update({ where: { id: userId }, data: { ...extra, mfaRecovery: codes.map((c) => hashRecoveryHmac(this.config.OTP_PEPPER, userId, c)) } });
       await this.audit.record(tx, { action, entityType: 'User', entityId: userId });
     });
     return codes;

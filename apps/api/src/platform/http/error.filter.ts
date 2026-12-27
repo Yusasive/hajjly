@@ -49,8 +49,10 @@ export class ErrorFilter implements ExceptionFilter {
       }
       return [status, body(STATUS_CODES[status] ?? 'INTERNAL_ERROR', e.message)];
     }
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-      return [HttpStatus.CONFLICT, body('CONFLICT', 'This already exists.')];
+    if (e instanceof Prisma.PrismaClientKnownRequestError) {
+      if (e.code === 'P2002') return [HttpStatus.CONFLICT, body('CONFLICT', 'This already exists.')];
+      if (e.code === 'P2025') return [HttpStatus.NOT_FOUND, body('NOT_FOUND', 'The requested record was not found.')];
+      if (e.code === 'P2003') return [HttpStatus.CONFLICT, body('CONFLICT', 'A referenced record does not exist or cannot be removed.')];
     }
     return [HttpStatus.INTERNAL_SERVER_ERROR, body('INTERNAL_ERROR', 'Something went wrong. Please try again.')];
   }

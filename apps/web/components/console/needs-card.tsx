@@ -7,6 +7,7 @@ import { useState, type FormEvent } from 'react';
 import { TextArea } from '@/components/forms/inputs';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import { toast } from '@/lib/toast';
 
 /** Support and room wishes. Opened on purpose, because every look is recorded. */
 export function NeedsCard({ base, bookingId }: { base: string; bookingId: string }) {
@@ -45,7 +46,6 @@ function Needs({ path }: { path: string }) {
 
 function Reply({ path, reply, onSaved }: { path: string; reply: NeedsView['reply']; onSaved: (v: NeedsView) => void }) {
   const [form, setForm] = useState({ text: reply?.text ?? '', room: reply?.room ?? '', arranged: reply?.arranged ?? false });
-  const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string }>();
   const [busy, setBusy] = useState(false);
   const send = async (e: FormEvent) => {
     e.preventDefault();
@@ -53,7 +53,7 @@ function Reply({ path, reply, onSaved }: { path: string; reply: NeedsView['reply
     try {
       onSaved(await api<NeedsView>(`${path}/needs-reply`, { method: 'POST', body: form }));
     } catch (err) {
-      setMessage({ tone: 'error', text: err instanceof Error ? err.message : 'Failed' });
+      toast.error(err instanceof Error ? err.message : 'Failed');
       setBusy(false);
     }
   };
@@ -62,7 +62,6 @@ function Reply({ path, reply, onSaved }: { path: string; reply: NeedsView['reply
       <TextArea label="Your reply to the traveller" className="min-h-24" value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} />
       <Field label="Room (optional)" value={form.room} onChange={(e) => setForm({ ...form, room: e.target.value })} />
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.arranged} onChange={(e) => setForm({ ...form, arranged: e.target.checked })} /> Everything is arranged</label>
-      {message && <Notice tone={message.tone}>{message.text}</Notice>}
       {reply && <p className="text-xs text-ink/70">Last reply sent {formatDateTime(reply.at)}</p>}
       <Button type="submit" className="self-start" loading={busy} disabled={form.text.trim().length < 2}>Send reply</Button>
     </form>

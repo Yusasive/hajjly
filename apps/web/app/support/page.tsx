@@ -12,6 +12,7 @@ import { errorText, fieldErrors, Loading, PageHead, Panel, Tag } from '@/compone
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
 import { MESSAGE_TOPICS, pickBooking, useBookings } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 
 export default function MessagesPage() {
   return <Suspense><Messages /></Suspense>;
@@ -27,13 +28,18 @@ function Messages() {
   if (!threads.data) return <Loading />;
 
   const list = [...threads.data].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
-  const compose = writing || list.length === 0;
+  const compose = writing;
   const others = compose ? list : list.slice(1);
   return (
     <div className="tp-page">
       <PageHead title="Messages">Ask us anything about your trip. We’ll reply here, and let you know when we do.</PageHead>
-      {compose ? <NewMessage subject={MESSAGE_TOPICS[topic ?? ''] ?? ''} booking={params.get('booking')} onCancel={list.length ? () => setWriting(false) : undefined} /> : <Thread id={list[0]!.id} />}
-      {!compose && <button type="button" className="tp-b tp-dark" onClick={() => setWriting(true)}>Ask about something else</button>}
+      {!compose && list.length === 0 ? (
+        <Panel title="No messages">
+          <p>Your conversations with us show here. You can ask us anything, before you have a seat too.</p>
+          <button type="button" className="tp-b" onClick={() => setWriting(true)}>Write to us</button>
+        </Panel>
+      ) : compose ? <NewMessage subject={MESSAGE_TOPICS[topic ?? ''] ?? ''} booking={params.get('booking')} onCancel={() => setWriting(false)} /> : <Thread id={list[0]!.id} />}
+      {!compose && list.length > 0 && <button type="button" className="tp-b tp-dark" onClick={() => setWriting(true)}>Ask about something else</button>}
       {others.length > 0 && (
         <Panel title={compose ? 'Your conversations' : 'Earlier conversations'}>
           <ul className="tp-list">
@@ -48,6 +54,7 @@ function Messages() {
           </ul>
         </Panel>
       )}
+      <p>Something gone wrong? <Link href="/support/complaint" className="font-semibold underline">Make a complaint</Link>, and you’ll get an answer within 5 working days.</p>
     </div>
   );
 }
@@ -60,7 +67,6 @@ function NewMessage({ subject: initial, booking, onCancel }: { subject: string; 
   const [body, setBody] = useState('');
   const [chosen, setChosen] = useState<string>();
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const list = bookings.data ?? [];
   const bookingId = chosen ?? (list.find((b) => b.id === booking) ?? pickBooking(list))?.id ?? '';
@@ -69,7 +75,6 @@ function NewMessage({ subject: initial, booking, onCancel }: { subject: string; 
     e.preventDefault();
     setBusy(true);
     setErrors({});
-    setError(undefined);
     try {
       const t = await api<SupportThreadView>('/support/threads', { method: 'POST', body: { subject, body, ...(bookingId ? { bookingId } : {}) } });
       void queryClient.invalidateQueries({ queryKey: ['support'], exact: true });
@@ -77,7 +82,7 @@ function NewMessage({ subject: initial, booking, onCancel }: { subject: string; 
     } catch (err) {
       const fields = fieldErrors(err);
       if (fields) setErrors(fields);
-      else setError(errorText(err, 'We couldn’t send that. Try again.'));
+      else toast.error(errorText(err, 'We couldn’t send that. Try again.'));
       setBusy(false);
     }
   };
@@ -93,7 +98,6 @@ function NewMessage({ subject: initial, booking, onCancel }: { subject: string; 
           </Select>
         )}
         <TextArea label="Your message" className="min-h-36" value={body} onChange={(e) => setBody(e.target.value)} error={errors.body} />
-        {error && <Notice tone="error">{error}</Notice>}
         <div className="tp-row">
           <Button type="submit" loading={busy}>Send</Button>
           {onCancel && <button type="button" className="tp-link" onClick={onCancel}>Back to my messages</button>}

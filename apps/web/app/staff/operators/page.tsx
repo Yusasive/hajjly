@@ -1,7 +1,7 @@
 'use client';
 
 import type { OperatorView } from '@hajjly/shared';
-import { Button, Field, Notice } from '@hajjly/ui';
+import { Button, Field } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -11,6 +11,7 @@ import { StatusBadge } from '@/components/status-badge';
 import { api } from '@/lib/api';
 import { applyServerErrors } from '@/lib/form-errors';
 import { useIsAdmin } from '@/lib/use-role';
+import { toast } from '@/lib/toast';
 
 interface NewOperator {
   name: string;
@@ -26,18 +27,16 @@ export default function StaffOperators() {
   const queryClient = useQueryClient();
   const operators = useQuery({ queryKey: ['staff', 'operators'], queryFn: () => api<OperatorView[]>('/staff/operators') });
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string>();
   const form = useForm<NewOperator>();
 
   const create = form.handleSubmit(async (v) => {
-    setError(undefined);
     try {
       await api('/staff/operators', { method: 'POST', body: { ...v, licenceExpiresAt: v.licenceExpiresAt || undefined } });
       await queryClient.invalidateQueries({ queryKey: ['staff', 'operators'] });
       form.reset();
       setOpen(false);
     } catch (err) {
-      setError(applyServerErrors(err, form.setError, ['name', 'licenceNumber', 'licenceExpiresAt', 'contactEmail', 'contactPhone']));
+      toast.error(applyServerErrors(err, form.setError, ['name', 'licenceNumber', 'licenceExpiresAt', 'contactEmail', 'contactPhone']));
     }
   });
 
@@ -52,7 +51,6 @@ export default function StaffOperators() {
           <Field label="Contact email" type="email" error={form.formState.errors.contactEmail?.message} {...form.register('contactEmail', { required: 'Required' })} />
           <Field label="Contact phone" type="tel" error={form.formState.errors.contactPhone?.message} {...form.register('contactPhone', { required: 'Required' })} />
           <div className="flex items-end"><Button type="submit" block loading={form.formState.isSubmitting}>Create operator</Button></div>
-          {error && <div className="sm:col-span-2"><Notice tone="error">{error}</Notice></div>}
         </form>
       )}
       <Table head={['Operator', 'Licence', 'Subaccount', 'Status', '']} empty={operators.data?.length === 0}>

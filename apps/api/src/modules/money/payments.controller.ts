@@ -32,7 +32,7 @@ export class TravellerPaymentsController {
   @Post('payments')
   @Idempotent()
   start(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(initiatePaymentSchema)) body: z.output<typeof initiatePaymentSchema>): Promise<PaymentStart> {
-    return this.payments.initiate(user.id, id, body.email, body.pay);
+    return this.payments.initiate(user.id, id, body.email, body.pay, body.channel);
   }
 
   /** The callback page calls this with Paystack's reference, then shows the booking. */

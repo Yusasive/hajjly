@@ -58,6 +58,13 @@ export default function PackPage() {
               <ul className="tp-list">{people.map((p) => <li key={p.name} className="tp-item"><strong className="font-semibold">{p.name}</strong><Phone number={p.phone} label={p.name} /></li>)}</ul>
             </Panel>
           )}
+          {info?.insurer && (
+            <Panel title="Travel insurance">
+              <p><strong className="font-semibold">{info.insurer}</strong>{info.policyNumber && `, policy ${info.policyNumber}`}</p>
+              {info.insurancePhone && <Phone number={info.insurancePhone} label="the insurance helpline" />}
+            </Panel>
+          )}
+          <Panel title="If something goes wrong"><p>Who to call, what to do first, and a way to ask for help without internet.</p><Link href={`/bookings/${id}/help`} className="tp-link">Open the help page</Link></Panel>
           <Panel title="Learn the steps"><Link href={`/bookings/${id}/guide`} className="tp-b tp-pale">Open the Umrah guide</Link></Panel>
         </div>
       </div>

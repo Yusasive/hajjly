@@ -69,7 +69,7 @@ export const mfaTokenSchema = z.object({ mfaToken: z.string().min(20).max(2000) 
 export const mfaVerifySchema = z.object({
   mfaToken: z.string().min(20).max(2000),
   /** From the authenticator app, or one of a traveller's recovery codes. */
-  code: z.string().trim().toUpperCase().regex(/^(\d{6}|[A-Z0-9]{4}-?[A-Z0-9]{4})$/, 'Enter the 6-digit code from your authenticator app.'),
+  code: z.string().trim().toUpperCase().regex(/^(\d{6}|[A-Z0-9]{4,5}-?[A-Z0-9]{4,5})$/, 'Enter the 6-digit code from your authenticator app.'),
 });
 
 /** Two-step sign-in is optional for travellers. */

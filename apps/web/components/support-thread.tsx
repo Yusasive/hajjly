@@ -1,26 +1,25 @@
 'use client';
 
 import type { SupportThreadView } from '@hajjly/shared';
-import { Button, Notice } from '@hajjly/ui';
+import { Button } from '@hajjly/ui';
 import { cn } from '@hajjly/ui';
 import { useState, type FormEvent } from 'react';
 import { TextArea } from '@/components/forms/inputs';
 import { formatDateTime } from '@/lib/format';
+import { toast } from '@/lib/toast';
 
 /** One conversation, as staff see it. Travellers have their own view in components/traveller/thread.tsx. */
 export function SupportConversation({ thread, onReply }: { thread: SupportThreadView; onReply: (body: string) => Promise<void> }) {
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError(undefined);
     try {
       await onReply(body);
       setBody('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send.');
+      toast.error(err instanceof Error ? err.message : 'Could not send.');
     } finally {
       setBusy(false);
     }
@@ -39,7 +38,6 @@ export function SupportConversation({ thread, onReply }: { thread: SupportThread
       </ol>
       <form onSubmit={submit} className="flex flex-col gap-2">
         <TextArea label="Reply to the traveller" className="min-h-24" value={body} onChange={(e) => setBody(e.target.value)} />
-        {error && <Notice tone="error">{error}</Notice>}
         <Button type="submit" loading={busy} disabled={!body.trim()}>Send</Button>
       </form>
     </div>

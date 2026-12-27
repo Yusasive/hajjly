@@ -1,71 +1,51 @@
 'use client';
 
-import type { CohortAdminView } from '@hajjly/shared';
+import type { NoticeList, OperatorHomeView } from '@hajjly/shared';
 import { Notice } from '@hajjly/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, type CSSProperties, type ReactNode } from 'react';
 import { LogoLink } from '@/components/brand/logo';
+import { OpIcon, type OpIconName } from '@/components/operator/ui';
+import { PortalTopBar } from '@/components/portal-top-bar';
+import { Avatar } from '@/components/traveller/avatar';
 import { api } from '@/lib/api';
-import { meQueryKey, useMe } from '@/lib/session';
+import { useOnline, useSiteStatus } from '@/lib/care';
+import { T, TEXT_ZOOM, usePrefs } from '@/lib/prefs';
+import { useMe } from '@/lib/session';
 
-function OpIcon({ kind }: { kind: 'home' | 'users' | 'package' | 'plus' | 'search' | 'door' | 'menu' }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      {kind === 'home' && (
-        <>
-          <rect x="3" y="3" width="7" height="7" rx="1" />
-          <rect x="14" y="3" width="7" height="7" rx="1" />
-          <rect x="3" y="14" width="7" height="7" rx="1" />
-          <rect x="14" y="14" width="7" height="7" rx="1" />
-        </>
-      )}
-      {kind === 'users' && (
-        <>
-          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87" />
-          <circle cx="9" cy="7" r="4" />
-          <path d="M16 3.2a4 4 0 0 1 0 7.6" />
-        </>
-      )}
-      {kind === 'package' && (
-        <>
-          <path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z" />
-          <path d="m3 7 9 5 9-5M12 22V12" />
-        </>
-      )}
-      {kind === 'plus' && <path d="M12 5v14M5 12h14" />}
-      {kind === 'search' && (
-        <>
-          <circle cx="10.8" cy="10.8" r="6.8" />
-          <path d="m16 16 4.5 4.5" />
-        </>
-      )}
-      {kind === 'door' && (
-        <>
-          <path d="M5 21V4h12v17m-6-9h.01M3 21h18" />
-          <path d="M17 4l3 2v15" />
-        </>
-      )}
-      {kind === 'menu' && <path d="M4 7h16M4 12h16M4 17h16" />}
-    </svg>
-  );
+interface NavItem {
+  href: string;
+  label: string;
+  short?: string;
+  icon: OpIconName;
+  on: boolean;
 }
 
 export default function OperatorLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const queryClient = useQueryClient();
   const me = useMe();
-  const [menuOpen, setMenuOpen] = useState(false);
-
+  const prefs = usePrefs();
+  const online = useOnline();
   const isOperator = me.data?.role === 'OPERATOR';
 
-  const cohorts = useQuery({
-    queryKey: ['operator', 'cohorts'],
-    queryFn: () => api<CohortAdminView[]>('/operator/cohorts'),
+  const homeQuery = useQuery({
+    queryKey: ['operator', 'home'],
+    queryFn: () => api<OperatorHomeView>('/operator/home'),
     enabled: isOperator,
   });
+
+  const noticesQuery = useQuery({
+    queryKey: ['notices'],
+    queryFn: () => api<NoticeList>('/notifications'),
+    enabled: isOperator,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+  });
+
+  const status = useSiteStatus(isOperator).data;
 
   useEffect(() => {
     if (me.data === null) router.replace(`/auth?next=${encodeURIComponent(pathname)}`);
@@ -73,10 +53,8 @@ export default function OperatorLayout({ children }: { children: ReactNode }) {
 
   if (me.isLoading || !me.data) {
     return (
-      <div className="op flex items-center justify-center p-12">
-        <p className="op-mut" aria-busy>
-          Loading operator workspace…
-        </p>
+      <div className="hb mx-auto flex min-h-[60vh] items-center justify-center px-5" aria-busy="true">
+        Loading operator workspace…
       </div>
     );
   }
@@ -89,106 +67,90 @@ export default function OperatorLayout({ children }: { children: ReactNode }) {
     );
   }
 
+  const isOnboardingPage = pathname === '/operator/welcome';
   const fullName = [me.data.firstName, me.data.lastName].filter(Boolean).join(' ') || me.data.email || 'Operator';
-  const initials =
-    fullName
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((p) => p[0]?.toUpperCase() ?? '')
-      .join('') || 'OP';
+  const businessName = homeQuery.data?.operator.name ?? 'Operator account';
+  const unread = noticesQuery.data?.unread ?? 0;
 
-  const firstCohort = cohorts.data?.[0];
+  const fullNav: NavItem[] = [
+    { href: '/operator/overview', label: 'Home', icon: 'home', on: pathname === '/operator' || pathname === '/operator/overview' || pathname === '/operator/welcome' },
+    { href: '/operator/departures', label: 'Departures', icon: 'departures', on: pathname.startsWith('/operator/departures') || pathname.startsWith('/operator/packages') || pathname.startsWith('/operator/cohorts') },
+    { href: '/operator/travellers', label: 'Travellers', icon: 'travellers', on: pathname === '/operator/travellers' || pathname.startsWith('/operator/bookings') },
+    { href: '/operator/payouts', label: 'Payouts', icon: 'payouts', on: pathname.startsWith('/operator/payouts') },
+    { href: '/operator/business', label: 'Business', icon: 'business', on: pathname.startsWith('/operator/business') },
+    { href: '/operator/messages', label: 'Messages', icon: 'messages', on: pathname.startsWith('/operator/messages') },
+  ];
 
-  const logout = async () => {
-    await api('/auth/logout', { method: 'POST' }).catch(() => undefined);
-    queryClient.setQueryData(meQueryKey, null);
-    router.replace('/');
-  };
+  const navItems: NavItem[] = isOnboardingPage
+    ? [
+        { href: '/operator/welcome', label: 'Home', icon: 'home', on: true },
+        { href: '/operator/business', label: 'Business', icon: 'business', on: false },
+        { href: '/operator/messages', label: 'Messages', icon: 'messages', on: false },
+      ]
+    : fullNav;
+
+  const mobileTabs = navItems.slice(0, 4);
 
   return (
-    <div className="op">
-      <div className={`op-shade${menuOpen ? ' op-open' : ''}`} onClick={() => setMenuOpen(false)} aria-hidden="true" />
-
-      <aside className={`op-side${menuOpen ? ' op-open' : ''}`}>
-        <div className="op-side-brand">
-          <LogoLink width={128} />
-        </div>
-
-        <nav aria-label="Operator">
-          <span className="op-side-label">Operations</span>
-          <Link
-            href="/operator/overview"
-            onClick={() => setMenuOpen(false)}
-            className={`op-navlink${pathname === '/operator' || pathname === '/operator/overview' ? ' op-on' : ''}`}
-          >
-            <OpIcon kind="home" />
-            Overview
-          </Link>
-          {firstCohort && (
-            <Link
-              href={`/operator/cohorts/${firstCohort.id}`}
-              onClick={() => setMenuOpen(false)}
-              className={`op-navlink${pathname.startsWith('/operator/cohorts/') && pathname !== '/operator/cohorts/new' ? ' op-on' : ''}`}
-            >
-              <OpIcon kind="users" />
-              Manifest &amp; travellers
+    <div className="hb tp" style={{ '--tp-zoom': TEXT_ZOOM[prefs.textSize] } as CSSProperties}>
+      <aside className="tp-side hb-harbour">
+        <LogoLink reversed width={136} href="/operator/overview" />
+        <nav aria-label="Main">
+          {navItems.map((n) => (
+            <Link key={n.href} href={n.href} className="tp-nav" aria-current={n.on ? 'page' : undefined}>
+              <OpIcon name={n.icon} />
+              <T>{n.label}</T>
             </Link>
-          )}
-          <Link
-            href="/operator/cohorts/new"
-            onClick={() => setMenuOpen(false)}
-            className={`op-navlink${pathname === '/operator/cohorts/new' ? ' op-on' : ''}`}
-          >
-            <OpIcon kind="plus" />
-            Propose departure
-          </Link>
-
-          <span className="op-side-label">Management</span>
-          <Link
-            href="/operator/packages"
-            onClick={() => setMenuOpen(false)}
-            className={`op-navlink${pathname.startsWith('/operator/packages') ? ' op-on' : ''}`}
-          >
-            <OpIcon kind="package" />
-            Packages
-          </Link>
+          ))}
         </nav>
 
-        <div className="op-side-bottom">
-          <Link href="/cohorts" onClick={() => setMenuOpen(false)} className="op-navlink">
-            <OpIcon kind="search" />
-            Public cohorts
-          </Link>
-          <button type="button" onClick={logout} className="op-navlink">
-            <OpIcon kind="door" />
-            Sign out
-          </button>
-        </div>
+        <Link href="/operator/business" className="tp-me">
+          <Avatar user={me.data} />
+          <span>
+            <span className="font-semibold">{fullName}</span>
+            <small>{businessName}</small>
+          </span>
+        </Link>
       </aside>
 
-      <div className="op-base">
-        <header className="op-top">
-          <div className="op-line">
-            <button
-              type="button"
-              aria-label="Open menu"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((o) => !o)}
-              className="op-menu-btn"
-            >
-              <OpIcon kind="menu" />
-            </button>
-            <strong className="text-[15px] text-[#153a30]">Operator workspace</strong>
-          </div>
+      <div className="tp-col">
+        <PortalTopBar
+          user={me.data}
+          homeHref="/operator/overview"
+          workspaceLabel={businessName}
+          subtitle="Operator"
+          profileHref="/operator/business"
+          profileLabel="Business & profile"
+          notificationsHref="/operator/notifications"
+          unread={unread}
+          extraActions={
+            <Link href="/operator/messages" className="tp-bell md:hidden" aria-label="Messages">
+              <OpIcon name="messages" size={22} />
+            </Link>
+          }
+        />
 
-          <div className="op-line">
-            <span className="op-badge op-badge-gold">Licensed operator</span>
-            <span className="op-hide text-sm font-medium text-[#18352f]">{fullName}</span>
-            <span className="op-circle op-person">{initials}</span>
-          </div>
-        </header>
+        {!online && (
+          <p className="tp-notice tp-offline" role="status">
+            <strong>No internet right now.</strong> Keep going — trip-day headcounts and urgent requests are saved on this device and sent when you’re back online.
+          </p>
+        )}
+        {[...(status?.pause ? [status.pause] : []), ...(status?.notices ?? [])].map((n) => (
+          <p key={n.id} className="tp-notice" role="status">
+            <strong>Notice from Hajjly.</strong> {n.text}
+          </p>
+        ))}
 
-        <div className="op-work">{children}</div>
+        <div className="tp-area">{children}</div>
+
+        <nav className="tp-tabs" aria-label="Main">
+          {mobileTabs.map((n) => (
+            <Link key={n.href} href={n.href} aria-current={n.on ? 'page' : undefined}>
+              <OpIcon name={n.icon} size={22} />
+              <T>{n.short ?? n.label}</T>
+            </Link>
+          ))}
+        </nav>
       </div>
     </div>
   );

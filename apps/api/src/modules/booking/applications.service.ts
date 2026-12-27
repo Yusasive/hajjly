@@ -6,6 +6,7 @@ import { PrismaService } from '../../platform/prisma/prisma.service';
 import { ApplicationStateMachine } from './application.state-machine';
 import { BookingStateMachine } from './booking.state-machine';
 import { snapshotOf } from './bookings.service';
+import { someoneAhead } from './waiting';
 
 type Row = Application & { user: User; cohort: Cohort; booking: Booking | null };
 
@@ -50,11 +51,14 @@ export class ApplicationsService {
       const pkg = (await tx.cohort.findUniqueOrThrow({ where: { id: booking.cohortId }, include: { package: true } })).package;
       await tx.booking.update({ where: { id: booking.id }, data: snapshotOf(pkg) });
       try {
+        if (await someoneAhead(tx, booking.cohortId, booking.waitingSince)) throw new ApiError('COHORT_FULL', 'Others are ahead on the waiting list.', HttpStatus.CONFLICT);
         await this.bookings.transition(tx, booking.id, 'HELD');
       } catch (err) {
         // TRD 5.1: approval only succeeds if a seat is free; otherwise the application is waitlisted.
         if (err instanceof ApiError && err.code === 'COHORT_FULL') {
           if (app.status !== 'WAITLISTED') await this.applications.transition(tx, applicationId, 'WAITLISTED', { reviewerId, note: note ?? 'Cohort full at approval' });
+          // Accepted: the next seat that comes up is theirs in turn, without another review.
+          if (!booking.waitingSince) await tx.booking.update({ where: { id: booking.id }, data: { waitingSince: new Date() } });
           return 'WAITLISTED' as const;
         }
         throw err;

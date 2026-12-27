@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useSavedTrip } from '@/lib/offline';
 import { telLink } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 import { errorText, Panel } from './ui';
 
 export const PACK_SIZE = PACKING_LIST.reduce((n, g) => n + g.items.length, 0);
@@ -36,7 +37,6 @@ export function SaveToPhone({ bookingId, compact }: { bookingId: string; compact
 
 export function PackingList({ trip }: { trip: TripView }) {
   const queryClient = useQueryClient();
-  const [error, setError] = useState<string>();
   // Ticked here first: the shared copy updates a moment later, and the box would flicker.
   const [mine, setMine] = useState<string[]>();
   const ticked = mine ?? trip.packing;
@@ -44,7 +44,6 @@ export function PackingList({ trip }: { trip: TripView }) {
   const tick = async (item: string, on: boolean) => {
     const before = queryClient.getQueryData<TripView>(key) ?? trip;
     const items = on ? [...before.packing, item] : before.packing.filter((x) => x !== item);
-    setError(undefined);
     setMine(items);
     queryClient.setQueryData(key, { ...before, packing: items });
     try {
@@ -52,7 +51,7 @@ export function PackingList({ trip }: { trip: TripView }) {
     } catch (err) {
       setMine(before.packing);
       queryClient.setQueryData(key, before);
-      setError(errorText(err, 'We couldn’t save that tick. Try again.'));
+      toast.error(errorText(err, 'We couldn’t save that tick. Try again.'));
     }
   };
   return (
@@ -71,7 +70,6 @@ export function PackingList({ trip }: { trip: TripView }) {
           </div>
         </fieldset>
       ))}
-      {error && <Notice tone="error">{error}</Notice>}
     </Panel>
   );
 }

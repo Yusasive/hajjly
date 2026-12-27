@@ -5,8 +5,10 @@ import { AuditService } from '../../platform/audit/audit.service';
 import { ApiError } from '../../platform/http/api-error';
 import { OutboxService } from '../../platform/outbox/outbox.service';
 import { PrismaService, type Tx } from '../../platform/prisma/prisma.service';
+import { PlatformRulesService } from '../../platform/rules/platform-rules.service';
 import { mayAct } from './access';
 import { BookingStateMachine } from './booking.state-machine';
+import { PausesService } from './pauses.service';
 import { addDays, endOfLagosDay, lagosDate, lagosDaysUntil } from './dates';
 
 /** Reminders go out this many days before a payment. */
@@ -31,12 +33,18 @@ export class PlansService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly states: BookingStateMachine,
+    private readonly pauses: PausesService,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
+    private readonly platformRules: PlatformRulesService,
   ) {}
 
   /** Replaces the unpaid dates with a new choice for what is left. The first date can be a moment (a hold's end). */
   async set(tx: Tx, b: Booking, choice: PlanChoice, opts: { start: string; firstDueAt?: Date; deadline: Date }): Promise<Instalment[]> {
+    const rules = await this.platformRules.get();
+    if ('payments' in choice && choice.payments > rules.maxInstalments) {
+      throw new ApiError('VALIDATION_FAILED', `You can split a seat into at most ${rules.maxInstalments} payments.`, HttpStatus.BAD_REQUEST, { fields: { plan: [`Maximum ${rules.maxInstalments} payments allowed.`] } });
+    }
     const kept = await tx.instalment.findMany({ where: { bookingId: b.id, paidAt: { not: null } } });
     await tx.instalment.deleteMany({ where: { bookingId: b.id, paidAt: null } });
     const paid = paidTowards(b, kept);
@@ -136,7 +144,7 @@ export class PlansService {
       const part = await tx.instalment.findUnique({ where: { id: r.instalmentId } });
       if (approve && (b.status !== 'PAID' || !part || part.paidAt || r.payBy <= now)) throw new ApiError('CONFLICT', 'This payment can no longer be moved.', HttpStatus.CONFLICT);
       await tx.timeRequest.update({ where: { id: requestId }, data: { approved: approve, note: note || null, decidedById: staffId, decidedAt: now } });
-      if (approve) await tx.instalment.update({ where: { id: r.instalmentId }, data: { dueAt: r.payBy, remindedDays: 99 } });
+      if (approve) await tx.instalment.update({ where: { id: r.instalmentId }, data: { dueAt: r.payBy > part!.dueAt ? r.payBy : part!.dueAt, remindedDays: 99 } });
       await this.audit.record(tx, { action: approve ? 'MORE_TIME_APPROVED' : 'MORE_TIME_DECLINED', entityType: 'Booking', entityId: r.bookingId, before: { dueAt: r.dueAt }, after: { requestId, ...(approve ? { dueAt: r.payBy } : {}), note } });
       await this.outbox.write(tx, { eventType: approve ? 'time_request.approved' : 'time_request.declined', aggregateType: 'TimeRequest', aggregateId: requestId, payload: { requestId, bookingId: r.bookingId } });
     });
@@ -172,6 +180,7 @@ export class PlansService {
 
   /** 7, 3 and 1 days before each payment. Each reminder is sent once; one that was missed is not sent late on top of the next. */
   async remind(now = new Date()): Promise<number> {
+    if (await this.pauses.paused()) return 0;
     const soon = await this.prisma.instalment.findMany({
       where: { paidAt: null, dueAt: { gt: now, lt: new Date(now.getTime() + (REMINDER_DAYS[0] + 1) * 86_400_000) }, booking: { status: 'PAID' } },
       include: { booking: { select: { userId: true } } },

@@ -10,6 +10,7 @@ import { PageHeader } from '@/components/console/shell';
 import { TextArea } from '@/components/forms/inputs';
 import { api, ApiClientError } from '@/lib/api';
 import { useIsAdmin } from '@/lib/use-role';
+import { toast } from '@/lib/toast';
 
 type Saved = { info: TripInfo | null };
 type Rows = { [K in 'flights' | 'hotels' | 'guides']: Record<string, string>[] };
@@ -22,6 +23,10 @@ const TEXT = [
   ['meetingPoint', 'Meeting point if someone gets separated', ''],
   ['hajjlyPhone', 'Hajjly’s number, day or night', 'With the country code.'],
   ['emergencyPhone', 'Emergency services', ''],
+  ['insurer', 'Travel insurance company', 'Leave these empty if the group has no insurance.'],
+  ['policyNumber', 'Policy number', ''],
+  ['insurancePhone', 'Insurance helpline', 'With the country code.'],
+  ['missionPhone', 'Nigerian mission in Saudi Arabia', 'With the country code.'],
   ['guideCheckedBy', 'Scholar who checked the Umrah guide', 'Leave empty until someone has. Travellers are told either way.'],
 ] as const;
 const COLUMNS: { [K in keyof Rows]: [string, string][] } = {
@@ -68,21 +73,22 @@ export default function TripDetails() {
 function Editor({ id, saved, readOnly }: { id: string; saved: TripInfo | null; readOnly: boolean }) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState(() => toForm(saved));
-  const [message, setMessage] = useState<{ tone: 'success' | 'error'; text: string }>();
+  const [toFix, setToFix] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setMessage(undefined);
+    setToFix(undefined);
     try {
       const next = await api<Saved>(`/staff/cohorts/${id}/trip-info`, { method: 'PUT', body: toBody(form) });
       queryClient.setQueryData(['staff', 'trip-info', id], next);
       void queryClient.invalidateQueries({ queryKey: ['staff', 'cohort', id] });
-      setMessage({ tone: 'success', text: 'Saved. Travellers see this now.' });
+      toast.success('Saved. Travellers see this now.');
     } catch (err) {
       const fields = err instanceof ApiClientError ? (err.details.fields as Record<string, string[]> | undefined) : undefined;
-      setMessage({ tone: 'error', text: fields ? Object.entries(fields).map(([k, v]) => `${k.replace(/\.(\d+)/g, (_, n: string) => ` ${Number(n) + 1}`).replace(/\./g, ' ')}: ${v[0]}`).join(' ') : err instanceof Error ? err.message : 'Failed' });
+      if (fields) setToFix(Object.entries(fields).map(([k, v]) => `${k.replace(/\.(\d+)/g, (_, n: string) => ` ${Number(n) + 1}`).replace(/\./g, ' ')}: ${v[0]}`).join(' '));
+      else toast.error(err instanceof Error ? err.message : 'Failed');
     } finally {
       setBusy(false);
     }
@@ -120,7 +126,7 @@ function Editor({ id, saved, readOnly }: { id: string; saved: TripInfo | null; r
           })}
           {!readOnly && form.days.length < 40 && <Button type="button" variant="secondary" className="self-start" onClick={() => setForm({ ...form, days: [...form.days, { title: '', text: '', plan: '' }] })}>Add day {form.days.length + 1}</Button>}
         </Section>
-        {message && <Notice tone={message.tone}>{message.text}</Notice>}
+        {toFix && <Notice tone="error">{toFix}</Notice>}
         {!readOnly && <Button type="submit" className="self-start" loading={busy}>Save trip details</Button>}
       </fieldset>
     </form>

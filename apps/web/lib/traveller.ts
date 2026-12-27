@@ -1,15 +1,13 @@
 'use client';
 
-import { daysBeforeDeparture, type TripInfo, type TripView, type BookingView, type InstalmentView, type CohortDetail, type TravellerDocumentsView } from '@hajjly/shared';
+import { type TripInfo, type TripView, type BookingView, type InstalmentView, type CohortDetail, type TravellerDocumentsView } from '@hajjly/shared';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
 
-const today = () => new Date().toISOString().slice(0, 10);
-
-export const isFinished = (b: BookingView) => b.cohort.returnDate.slice(0, 10) < today();
+export const isFinished = (b: BookingView) => b.cohort.returnDate.slice(0, 10) < lagosToday();
 /** Money reached us at some point, including a payment that landed after the hold ended. */
 export const wasPaid = (b: BookingView) => !!b.paidAt || !!b.cancelReason?.startsWith('PAID_AFTER_EXPIRY');
-export const daysToGo = (b: BookingView) => Math.max(0, daysBeforeDeparture(b.cohort.departureDate.slice(0, 10), new Date()) + 1);
+export const daysToGo = (b: BookingView) => Math.max(0, Math.round((Date.parse(b.cohort.departureDate.slice(0, 10)) - Date.parse(lagosToday())) / 86_400_000));
 
 /** A payment was missed and the next batch was full: no seat until they pick a trip. */
 export const mustChoose = (b: BookingView) => b.move?.state === 'CHOOSE' && b.status === 'TRANSFERRED';
@@ -72,6 +70,7 @@ export const MESSAGE_TOPICS: Record<string, string> = {
   data: 'My data and account',
   time: 'My payment dates',
   cancelled: 'My cancelled trip',
+  cancel: 'Giving up my seat',
   family: 'Booking for my family',
   group: 'Something in my group',
   support: 'Support I need on the trip',

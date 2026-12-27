@@ -34,9 +34,129 @@ async function main(): Promise<void> {
       if (bare.length) console.log(`Seeded trip details for ${bare.length} cohorts.`);
     };
 
+    // Fill new operator dashboard seed fields on existing SAMPLE data when re-run.
+    const fillOperatorSample = async () => {
+      const sampleOp = await prisma.operator.findFirst({ where: { name: { startsWith: 'SAMPLE' } }, include: { packages: { include: { cohorts: true } } } });
+      if (!sampleOp) return;
+      if (!sampleOp.city) {
+        await prisma.operator.update({
+          where: { id: sampleOp.id },
+          data: {
+            city: 'Lagos',
+            about: 'Licensed Nigerian Umrah and Hajj operator serving small peer cohorts with dedicated guides.',
+            bankName: 'SAMPLE Bank',
+            bankAccountLast4: '4471',
+            agreementAcceptedAt: new Date(),
+          },
+        });
+      }
+      const opUser = await prisma.user.findUnique({ where: { email: 'operator@hajjly.local' } });
+      if (opUser && !opUser.operatorRole) {
+        await prisma.user.update({ where: { id: opUser.id }, data: { operatorRole: 'OWNER' } });
+      }
+      await prisma.user.upsert({
+        where: { email: 'ops@hajjly.local' },
+        update: {},
+        create: { email: 'ops@hajjly.local', emailVerified: true, role: 'OPERATOR', operatorId: sampleOp.id, operatorRole: 'OPERATIONS', firstName: 'Rahmat', lastName: 'Alabi', onboardedAt: new Date() },
+      });
+      const firstPkg = sampleOp.packages[0];
+      if (firstPkg && !firstPkg.madinahHotel) {
+        await prisma.package.update({
+          where: { id: firstPkg.id },
+          data: { originCity: 'Lagos', airline: 'SAMPLE Air', madinahHotel: 'SAMPLE Hotel Madinah', madinahNights: 4, makkahHotel: 'SAMPLE Hotel Makkah', makkahNights: 6 },
+        });
+      }
+      const firstCohort = firstPkg?.cohorts.find((c) => c.status === 'OPEN');
+      if (firstCohort && !(await prisma.cohortRoom.count({ where: { cohortId: firstCohort.id } }))) {
+        await prisma.cohortRoom.createMany({
+          data: [
+            { cohortId: firstCohort.id, name: 'Room 1', kind: 'WOMEN', floor: 'Ground floor', capacity: 4 },
+            { cohortId: firstCohort.id, name: 'Room 2', kind: 'MEN', floor: '2nd floor', capacity: 4 },
+            { cohortId: firstCohort.id, name: 'Room 3', kind: 'COUPLE', floor: '3rd floor', capacity: 2 },
+          ],
+        });
+      }
+      if (firstCohort && opUser && !(await prisma.cohortBroadcast.count({ where: { cohortId: firstCohort.id } }))) {
+        await prisma.cohortBroadcast.create({
+          data: { cohortId: firstCohort.id, senderId: opUser.id, subject: 'Flight times are confirmed', body: 'Assalamu alaikum everyone, our departure and return flight times are now confirmed in your travel pack.', recipientCount: firstCohort.seatsPaid },
+        });
+      }
+      const agent = await prisma.user.findUnique({ where: { email: 'agent@hajjly.local' } });
+      const admin = await prisma.user.findUnique({ where: { email: 'admin@hajjly.local' } });
+      if (opUser && agent && !(await prisma.supportThread.count({ where: { operatorId: sampleOp.id } }))) {
+        await prisma.supportThread.create({
+          data: {
+            userId: opUser.id,
+            operatorId: sampleOp.id,
+            subject: 'Welcome to your Operator workspace',
+            status: 'PENDING_TRAVELLER',
+            assigneeId: agent.id,
+            messages: { create: { senderId: agent.id, body: 'Assalamu alaikum! Let us know here whenever you need to update a licence, bank account, or departure details.' } },
+          },
+        });
+      }
+      if (!(await prisma.answerGuideEntry.count())) {
+        await prisma.answerGuideEntry.createMany({
+          data: [
+            { category: 'REFUNDS', question: 'What happens if I cancel more than 60 days before the trip?', answer: 'You get back everything you have paid for your seat, less any non-refundable visa or airline costs the operator has already paid with receipts. The Hajjly service fee is not refundable unless Hajjly or the operator cancels the trip.', checkedBy: 'Sample Admin' },
+            { category: 'PAYING', question: 'Can my family help pay for my seat?', answer: 'Yes. Open Payments on your dashboard and create a payment link for one instalment. Anyone with that link can pay safely by card or transfer without seeing your documents or other details.', checkedBy: 'Sample Admin' },
+            { category: 'VISAS', question: 'How long does the Umrah visa take?', answer: 'Once Hajjly approves all of your documents, the operator submits your visa application. Most Umrah visas are approved within 5 to 14 days, and we email you as soon as the stage updates.', checkedBy: 'Sample Admin' },
+            { category: 'JOINING', question: 'How do application-only cohorts work?', answer: 'You answer two short questions about your work and why you want to join. We reply within 5 working days. Once accepted, you have 48–72 hours to make your first payment and hold your seat.', checkedBy: 'Sample Admin' },
+            { category: 'STAYING_SAFE', question: 'Will Hajjly ever ask for a transfer over WhatsApp?', answer: 'No. Never pay into a bank account sent on WhatsApp. Every Hajjly payment happens on your Payments page or an official payment link, with an automatic receipt.', checkedBy: 'Sample Admin' },
+          ],
+        });
+      }
+      if (agent && admin && !(await prisma.staffTask.count({ where: { assigneeId: agent.id } }))) {
+        await prisma.staffTask.create({
+          data: {
+            assigneeId: agent.id,
+            createdById: admin.id,
+            title: 'Check in with travellers missing passport photos',
+            note: 'A couple of travellers on the upcoming departure haven’t uploaded a plain-white background photo yet. Give them a quick call or email reminder.',
+            dueAt: days(1),
+          },
+        });
+      }
+      if (agent && !(await prisma.worryReport.count())) {
+        await prisma.worryReport.create({
+          data: {
+            reporterId: agent.id,
+            category: 'ASKING_MONEY',
+            about: 'WhatsApp impersonation report',
+            details: 'A traveller forwarded a WhatsApp message asking them to transfer their next instalment to an unknown personal account.',
+            aboutAdmin: false,
+          },
+        });
+      }
+      if (!(await prisma.bankDispute.count())) {
+        await prisma.bankDispute.create({
+          data: {
+            traveller: 'SAMPLE Traveller Dispute',
+            amountMinor: 120_000_000n,
+            dueAt: days(7),
+            note: 'Cardholder queried an instalment payment with their issuing bank.',
+          },
+        });
+      }
+      if (agent && !(await prisma.twoPersonApproval.count())) {
+        await prisma.twoPersonApproval.create({
+          data: {
+            kind: 'TERMS',
+            entityType: 'Terms',
+            entityId: 'refund-terms-v2',
+            title: 'Publish updated refund terms (v2)',
+            summary: 'Clarifies 60-day operator receipt requirement for new bookings only.',
+            payload: { version: 2, scope: 'NEW_BOOKINGS' },
+            requestedById: agent.id,
+          },
+        });
+      }
+    };
+
     if (await prisma.operator.findFirst({ where: { name: { startsWith: 'SAMPLE' } } })) {
       await fillTrips();
-      console.log('Sample data already present.');
+      await fillOperatorSample();
+      console.log('Sample data already present (refreshed operator defaults).');
       return;
     }
 
@@ -105,7 +225,8 @@ async function main(): Promise<void> {
     });
 
     await fillTrips();
-    console.log('Seeded SAMPLE operator, package, 3 open cohorts and 1 draft.');
+    await fillOperatorSample();
+    console.log('Seeded SAMPLE operator, package, rooms, broadcast, message thread, 3 open cohorts and 1 draft.');
     console.log('Staff sign-in (email code via MailHog, then set up an authenticator): admin@hajjly.local, agent@hajjly.local, operator@hajjly.local');
   } finally {
     await prisma.$disconnect();

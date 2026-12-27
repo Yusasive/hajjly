@@ -19,6 +19,8 @@ import { APP_CONFIG, AppConfig } from '../../platform/config/config';
 import { ApiError } from '../../platform/http/api-error';
 import { OutboxService } from '../../platform/outbox/outbox.service';
 import { PrismaService, type Tx } from '../../platform/prisma/prisma.service';
+import { REDIS } from '../../platform/redis/redis.module';
+import type Redis from 'ioredis';
 import { BookingsService, isRefundable, mayAct, type BookingFileContext } from '../booking';
 import type { AuthUser } from '../identity';
 import { RefundStateMachine } from './refund.state-machine';
@@ -73,6 +75,7 @@ export class RefundsService {
     private readonly outbox: OutboxService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
   // ------------------------------------------------------------ Quotes
@@ -290,31 +293,40 @@ export class RefundsService {
    * note, so a crash after a successful call cannot refund twice.
    */
   async execute(refundId: string): Promise<'PROCESSING' | 'COMPLETED' | 'FAILED' | 'SKIPPED' | 'MANUAL'> {
-    const r = await this.prisma.refund.findUnique({ where: { id: refundId }, include: { payment: true, booking: { select: { reference: true } } } });
-    if (!r || r.status !== 'APPROVED') return 'SKIPPED';
-    if (r.payment.method !== 'PAYSTACK' || !r.payment.providerReference) return 'MANUAL';
+    // Distributed lease prevents two concurrent worker executions from both calling Paystack.refund().
+    const lockKey = `refund:exec:${refundId}`;
+    const leased = await this.redis.set(lockKey, '1', 'EX', 120, 'NX');
+    if (leased !== 'OK') return 'SKIPPED';
 
-    let pr: ProviderRefund;
     try {
-      const note = refundNote(r.id);
-      pr =
-        (await this.provider.listRefunds(r.payment.providerReference)).find((x) => x.merchantNote === note) ??
-        (await this.provider.refund({ transactionReference: r.payment.providerReference, amountMinor: r.amountMinor, merchantNote: note, customerNote: `Hajjly refund for booking ${r.booking.reference}` }));
-    } catch (err) {
-      // A 4xx will not succeed on retry (already reversed, amount too high): fail now. Anything else is retried.
-      if (err instanceof ProviderError && err.status && err.status >= 400 && err.status < 500) {
-        await this.fail(refundId, err.message);
-        return 'FAILED';
-      }
-      throw err;
-    }
+      const r = await this.prisma.refund.findUnique({ where: { id: refundId }, include: { payment: true, booking: { select: { reference: true } } } });
+      if (!r || r.status !== 'APPROVED') return 'SKIPPED';
+      if (r.payment.method !== 'PAYSTACK' || !r.payment.providerReference) return 'MANUAL';
 
-    return this.prisma.$transaction(async (tx) => {
-      const locked = await this.states.lock(tx, refundId);
-      if (locked.status !== 'APPROVED') return 'SKIPPED';
-      await this.states.transition(tx, refundId, 'PROCESSING', { providerReference: pr.id });
-      return this.apply(tx, refundId, pr);
-    });
+      let pr: ProviderRefund;
+      try {
+        const note = refundNote(r.id);
+        pr =
+          (await this.provider.listRefunds(r.payment.providerReference)).find((x) => x.merchantNote === note) ??
+          (await this.provider.refund({ transactionReference: r.payment.providerReference, amountMinor: r.amountMinor, merchantNote: note, customerNote: `Hajjly refund for booking ${r.booking.reference}` }));
+      } catch (err) {
+        // A 4xx will not succeed on retry (already reversed, amount too high): fail now. Anything else is retried.
+        if (err instanceof ProviderError && err.status && err.status >= 400 && err.status < 500) {
+          await this.fail(refundId, err.message);
+          return 'FAILED';
+        }
+        throw err;
+      }
+
+      return this.prisma.$transaction(async (tx) => {
+        const locked = await this.states.lock(tx, refundId);
+        if (locked.status !== 'APPROVED') return 'SKIPPED';
+        await this.states.transition(tx, refundId, 'PROCESSING', { providerReference: pr.id });
+        return this.apply(tx, refundId, pr);
+      });
+    } finally {
+      await this.redis.del(lockKey).catch(() => undefined);
+    }
   }
 
   /** Called when execution failed on every attempt, or the provider refused it. Alerts admin (AC8). */

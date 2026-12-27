@@ -40,6 +40,10 @@ export function sampleTripInfo(nights: number): TripInfoInput {
     meetingPoint: 'SAMPLE: the clock by gate 79',
     hajjlyPhone: '+234 000 000 0000',
     emergencyPhone: '911',
+    insurer: 'SAMPLE Insurance',
+    policyNumber: 'SAMPLE-0001',
+    insurancePhone: '+966 000 000 005',
+    missionPhone: '+966 000 000 006',
     guideCheckedBy: '',
   };
 }

@@ -127,8 +127,8 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
-  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
-    await this.sessions.revokeByToken(req.cookies?.[COOKIE.REFRESH]);
+  async logout(@Req() req: Request, @Body(new ZodPipe(refreshBodySchema)) body: { refreshToken?: string }, @Res({ passthrough: true }) res: Response): Promise<void> {
+    await this.sessions.revokeByToken(req.cookies?.[COOKIE.REFRESH] ?? body?.refreshToken);
     clearSessionCookies(res, this.config);
   }
 }

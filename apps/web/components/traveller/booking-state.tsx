@@ -1,7 +1,6 @@
 'use client';
 
 import type { BookingView } from '@hajjly/shared';
-import { Notice } from '@hajjly/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -9,10 +8,12 @@ import { api } from '@/lib/api';
 import { dateRange, dayAndTime } from '@/lib/format';
 import { useMe } from '@/lib/session';
 import { messageLink, mustChoose, mustConfirm, useCohort, visaRefused, wasPaid } from '@/lib/traveller';
+import { toast } from '@/lib/toast';
 import { TripCancelled, VisaRefused } from './choose';
 import { MoveDone, MoveView } from './move';
 import { PayPanel } from './pay-panel';
 import { RefundView, useRefunds } from './refund';
+import { WaitingForSeat } from './waiting';
 import { ConfirmAction, errorText, PageHead, Panel, SeatsTaken, Steps } from './ui';
 
 const OtherTrips = () => (
@@ -62,43 +63,43 @@ export function BookingState({ booking: b }: { booking: BookingView }) {
   const queryClient = useQueryClient();
   const cohort = useCohort(b.cohort.slug);
   const countdown = useCountdown(b.holdExpiresAt);
-  const [error, setError] = useState<string>();
   const trip = `${b.cohort.title}, ${dateRange(b.cohort.departureDate, b.cohort.returnDate, 'long')}, with ${b.cohort.operatorName}.`;
   const cohortLink = `/cohorts/${b.cohort.slug}`;
 
   if (needsMove(b)) return <Moving booking={b} />;
 
   const cancel = async () => {
-    setError(undefined);
     try {
       queryClient.setQueryData(['booking', b.id], await api<BookingView>(`/bookings/${b.id}/cancel`, { method: 'POST', body: {} }));
       await queryClient.invalidateQueries({ queryKey: ['bookings'] });
     } catch (err) {
-      setError(errorText(err));
+      toast.error(errorText(err));
     }
   };
 
   if (b.status === 'HELD') {
+    const offered = b.fromWaitingList;
     return (
       <div className="tp-page">
-        <PageHead title={b.application?.status === 'APPROVED' ? `You’re in${me.data?.firstName ? `, ${me.data.firstName}` : ''}` : 'Your seat is held'}>{trip}</PageHead>
+        <PageHead title={offered ? 'A seat has come up' : b.application?.status === 'APPROVED' ? `You’re in${me.data?.firstName ? `, ${me.data.firstName}` : ''}` : 'Your seat is held'}>{trip}</PageHead>
         <section className="tp-hero hb-harbour" aria-label="Your hold">
           <div>
-            <span className="tp-soft">We’re holding your seat until</span>
+            <span className="tp-soft">{offered ? 'It’s yours until' : 'We’re holding your seat until'}</span>
             {b.holdExpiresAt && <span className="tp-big tp-when">{dayAndTime(b.holdExpiresAt)}</span>}
             <span>{countdown}</span>
           </div>
           <div>
-            <p>Your first payment confirms it. After then, the seat opens up to someone else.</p>
+            <p>Your first payment confirms it. After then, {offered ? 'it goes to the next person on the list' : 'the seat opens up to someone else'}.</p>
             {cohort && <SeatsTaken cohort={cohort} />}
           </div>
         </section>
         <PayPanel booking={b} />
-        {error && <Notice tone="error">{error}</Notice>}
-        <ConfirmAction label="Let my seat go" question="Release your seat? Someone else may take it." yes="Yes, let it go" no="Keep my seat" onConfirm={cancel} />
+        <ConfirmAction label={offered ? 'No, thank you' : 'Let my seat go'} question={offered ? 'Pass on this seat? It goes to the next person, and you leave the list.' : 'Release your seat? Someone else may take it.'} yes="Yes, let it go" no="Keep my seat" onConfirm={cancel} />
       </div>
     );
   }
+
+  if (b.status === 'PENDING_APPROVAL' && b.waiting) return <WaitingForSeat booking={b} trip={trip} onLeave={cancel} />;
 
   if (b.status === 'PENDING_APPROVAL') {
     const waitlisted = b.application?.status === 'WAITLISTED';
@@ -128,9 +129,20 @@ export function BookingState({ booking: b }: { booking: BookingView }) {
           <Panel title="Nothing to pay yet">
             <p>You haven’t paid anything, and nothing is due unless you’re accepted.</p>
             <Link href={cohortLink} className="tp-link">Look at the trip again</Link>
-            {error && <Notice tone="error">{error}</Notice>}
             <ConfirmAction label="Take back my application" question="Take back your application? You can apply again later." yes="Yes, take it back" no="Leave it in" onConfirm={cancel} />
           </Panel>
+        </div>
+      </div>
+    );
+  }
+
+  if (b.cancelReason === 'WAITLIST_CLOSED') {
+    return (
+      <div className="tp-page">
+        <PageHead title="No seat came up this time">{trip}</PageHead>
+        <div className="tp-two">
+          <Panel title="The waiting list has closed"><p>This trip has stopped taking bookings, and nobody gave up a seat in time. You haven’t been charged, and you can join another trip.</p></Panel>
+          <OtherTrips />
         </div>
       </div>
     );

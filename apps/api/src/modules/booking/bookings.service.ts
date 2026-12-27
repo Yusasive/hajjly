@@ -24,7 +24,9 @@ import { ApplicationStateMachine } from './application.state-machine';
 import { actsFor, mayAct } from './access';
 import { BookingStateMachine, holdExpiry } from './booking.state-machine';
 import { addDays, endOfLagosDay, lagosDate } from './dates';
+import { PausesService } from './pauses.service';
 import { paidTowards, PlansService } from './plans.service';
+import { inLine, someoneAhead } from './waiting';
 
 const isUniqueViolation = (err: unknown) => err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002';
 
@@ -59,6 +61,7 @@ export class BookingsService {
     private readonly states: BookingStateMachine,
     private readonly applications: ApplicationStateMachine,
     private readonly plans: PlansService,
+    private readonly pauses: PausesService,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
   ) {}
@@ -75,6 +78,8 @@ export class BookingsService {
     try {
       const id = await this.prisma.$transaction(async (tx) => {
         const seat = await this.seats.claim(tx, cohortId);
+        // Checked with the seat count locked: a freed seat belongs to whoever has waited longest.
+        if (await someoneAhead(tx, cohortId)) throw new ApiError('COHORT_FULL', 'People are already waiting for this seat. You can join the waiting list.', HttpStatus.CONFLICT);
         const pkg = await this.packageOf(tx, cohortId);
         const now = new Date();
         const booking = await tx.booking.create({
@@ -133,6 +138,38 @@ export class BookingsService {
     }
   }
 
+  /** Assisted application created by a Hajjly agent on a traveller's behalf: creates both Application and PENDING_APPROVAL Booking. */
+  async createAssistedApplication(
+    tx: Tx,
+    input: { userId: string; cohortId: string; assistedById: string; answers: Prisma.InputJsonValue; now?: Date },
+  ): Promise<{ applicationId: string; bookingId: string }> {
+    const now = input.now ?? new Date();
+    const existing = await tx.application.findUnique({ where: { cohortId_userId: { cohortId: input.cohortId, userId: input.userId } } });
+    if (existing) throw new ApiError('CONFLICT', 'This person has already applied to this departure.', HttpStatus.CONFLICT);
+    const application = await tx.application.create({
+      data: { cohortId: input.cohortId, userId: input.userId, answers: input.answers },
+    });
+    const pkg = await this.packageOf(tx, input.cohortId);
+    const booking = await tx.booking.create({
+      data: {
+        reference: await this.nextReference(tx, now),
+        userId: input.userId,
+        cohortId: input.cohortId,
+        applicationId: application.id,
+        status: 'PENDING_APPROVAL',
+        ...snapshotOf(pkg),
+      },
+    });
+    await this.audit.record(tx, { action: 'ASSISTED_APPLICATION_CREATED', entityType: 'Application', entityId: application.id, after: { assistedById: input.assistedById, cohortId: input.cohortId, bookingId: booking.id } });
+    await this.outbox.write(tx, {
+      eventType: 'application.submitted',
+      aggregateType: 'Application',
+      aggregateId: application.id,
+      payload: { applicationId: application.id, bookingId: booking.id, userId: input.userId, cohortId: input.cohortId },
+    });
+    return { applicationId: application.id, bookingId: booking.id };
+  }
+
   /** Their own bookings, and those of family they look after. */
   async listForUser(userId: string): Promise<BookingView[]> {
     await this.claimFamilySeats(userId);
@@ -149,13 +186,22 @@ export class BookingsService {
 
   /** Adds what lives on earlier bookings of the same seat: the payments made before a move. */
   private async view(row: FullBooking, viewerId: string): Promise<BookingView> {
-    if (!row.movedFromId) return toView(row, viewerId);
+    const waiting = row.status === 'PENDING_APPROVAL' && row.waitingSince ? await this.placeInLine(row, row.waitingSince) : null;
+    if (!row.movedFromId) return toView(row, viewerId, undefined, waiting);
     const chain = await this.chain(this.prisma, row.id);
     const [from, earlier] = await Promise.all([
       this.prisma.booking.findUniqueOrThrow({ where: { id: row.movedFromId }, select: { totalMinor: true, cancelReason: true, cohort: { select: { title: true } } } }),
       this.prisma.payment.findMany({ where: { bookingId: { in: chain.filter((id) => id !== row.id) } } }),
     ]);
     return toView({ ...row, payments: [...row.payments, ...earlier] }, viewerId, from);
+  }
+
+  private async placeInLine(b: Booking, since: Date): Promise<BookingView['waiting']> {
+    const [ahead, of] = await Promise.all([
+      this.prisma.booking.count({ where: { cohortId: b.cohortId, status: 'PENDING_APPROVAL', OR: [{ waitingSince: { lt: since } }, { waitingSince: since, id: { lt: b.id } }] } }),
+      this.prisma.booking.count({ where: { cohortId: b.cohortId, ...inLine } }),
+    ]);
+    return { position: ahead + 1, of, since: since.toISOString() };
   }
 
   /** This booking and the ones it replaced, newest first. Their payments all count towards the seat. */
@@ -419,6 +465,7 @@ export class BookingsService {
     return this.prisma.$transaction(async (tx) => {
       const booking = await this.states.lock(tx, bookingId);
       if (booking.status !== 'HELD' || !booking.holdExpiresAt || booking.holdExpiresAt > now) return false;
+      if (await this.pauses.paused(tx)) return false; // nobody loses a seat while they can't pay
       await this.states.transition(tx, bookingId, 'EXPIRED', { now });
       return true;
     });
@@ -431,7 +478,7 @@ export class BookingsService {
   async recordHoldReminder(bookingId: string, hoursLeft: number, scheduledFor: string): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
       const booking = await this.states.lock(tx, bookingId);
-      if (booking.status !== 'HELD' || booking.holdExpiresAt?.toISOString() !== scheduledFor) return false;
+      if (booking.status !== 'HELD' || booking.holdExpiresAt?.toISOString() !== scheduledFor || (await this.pauses.paused(tx))) return false;
       await this.outbox.write(tx, {
         eventType: 'booking.hold_reminder',
         aggregateType: 'Booking',
@@ -489,7 +536,7 @@ export class BookingsService {
   }
 
   /** Travellers book only after completing their profile and accepting the privacy notice. */
-  private async assertReadyToBook(userId: string): Promise<void> {
+  async assertReadyToBook(userId: string): Promise<void> {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
       include: { consents: { where: { type: 'PRIVACY_NOTICE' }, orderBy: { createdAt: 'desc' }, take: 1 } },
@@ -511,7 +558,7 @@ export class BookingsService {
     return `HJL-${now.getUTCFullYear()}-${row!.n.toString().padStart(6, '0')}`;
   }
 
-  private async alreadyBooked(userId: string, cohortId: string): Promise<ApiError> {
+  async alreadyBooked(userId: string, cohortId: string): Promise<ApiError> {
     const existing = await this.prisma.booking.findFirst({ where: { userId, cohortId, status: { in: ['PENDING_APPROVAL', 'HELD', 'PAID'] } }, select: { id: true } });
     return new ApiError('ALREADY_BOOKED', 'You already have a booking or application for this cohort.', HttpStatus.CONFLICT, { bookingId: existing?.id });
   }
@@ -534,7 +581,7 @@ export const fullInclude = {
 } satisfies Prisma.BookingInclude;
 type FullBooking = Prisma.BookingGetPayload<{ include: typeof fullInclude }>;
 
-export function toView(b: FullBooking, viewerId: string, from?: { totalMinor: bigint; cancelReason: string | null; cohort: { title: string } }): BookingView {
+export function toView(b: FullBooking, viewerId: string, from?: { totalMinor: bigint; cancelReason: string | null; cohort: { title: string } }, waiting: BookingView['waiting'] = null): BookingView {
   const status = b.status as BookingStatus;
   const appStatus = b.application?.status as ApplicationStatus | undefined;
   const money = (v: bigint) => toMoney(v, b.currency);
@@ -542,6 +589,7 @@ export function toView(b: FullBooking, viewerId: string, from?: { totalMinor: bi
   const left = b.totalMinor > paid ? b.totalMinor - paid : 0n;
   const choosing = status === 'TRANSFERRED' && !b.transferredToId;
   const asked = b.timeRequests[0];
+  const latest = b.payments.filter((p) => p.bookingId === b.id && p.method === 'PAYSTACK' && !p.linkId).sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime())[0];
   return {
     id: b.id,
     reference: b.reference,
@@ -599,6 +647,9 @@ export function toView(b: FullBooking, viewerId: string, from?: { totalMinor: bi
     canMove: canMoveFreely(b, b.cohort.paymentDeadline),
     traveller: { name: [b.user.firstName, b.user.lastName].filter(Boolean).join(' ') || 'Traveller', mine: b.userId === viewerId, relation: b.relation },
     keepTogether: b.keepTogether,
+    waiting,
+    fromWaitingList: status === 'HELD' && !!b.waitingSince,
+    lastPayment: latest ? { reference: latest.providerReference, failed: latest.status === 'FAILED' || latest.status === 'ABANDONED', amount: money(latest.amountMinor), startedAt: latest.createdAt.toISOString() } : null,
     stage: (b.currentStage as Stage | null) ?? null,
     nextAction: choosing ? 'Choose your next trip.' : nextActionFor(status, b.holdExpiresAt?.toISOString() ?? null, appStatus, (b.currentStage as Stage | null) ?? null, b.operatorDecision === 'REJECTED'),
   };

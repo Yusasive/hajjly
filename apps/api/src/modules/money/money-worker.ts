@@ -1,8 +1,10 @@
-import { Inject, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, OnModuleInit, Optional } from '@nestjs/common';
 import { Job, Worker } from 'bullmq';
 import { PAYMENT_PROVIDER, type PaymentProvider } from '../../integrations/payments/payment.provider';
+import { AuditService } from '../../platform/audit/audit.service';
 import { APP_CONFIG, AppConfig } from '../../platform/config/config';
 import { DomainEventHandlers } from '../../platform/outbox/domain-event-handlers';
+import { PrismaService } from '../../platform/prisma/prisma.service';
 import { bullConnection, QUEUES } from '../../platform/queues/queues';
 import { PaymentsService } from './payments.service';
 import { ReceiptsService } from './receipts/receipts.service';
@@ -29,6 +31,8 @@ export class MoneyWorker implements OnModuleInit, OnApplicationBootstrap, OnAppl
     private readonly receipts: ReceiptsService,
     private readonly refunds: RefundsService,
     private readonly events: DomainEventHandlers,
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly audit?: AuditService,
   ) {}
 
   onModuleInit(): void {
@@ -65,6 +69,31 @@ export class MoneyWorker implements OnModuleInit, OnApplicationBootstrap, OnAppl
       this.logger.log({ reference: event.reference, status: event.status, outcome }, 'Refund webhook applied');
       return `REFUND_${outcome}`;
     }
+    if (event.type === 'DISPUTE') {
+      if (!this.prisma || !this.audit) return 'DISPUTE_SKIPPED';
+      const audit = this.audit;
+      const payment = event.reference
+        ? await this.prisma.payment.findFirst({ where: { providerReference: event.reference }, include: { booking: { include: { user: true } } } })
+        : null;
+      const travellerName = payment?.booking
+        ? [payment.booking.user.firstName, payment.booking.user.lastName].filter(Boolean).join(' ') || payment.booking.user.email || 'Traveller'
+        : event.reference ?? 'Unknown traveller';
+      await this.prisma.$transaction(async (tx) => {
+        const dispute = await tx.bankDispute.create({
+          data: {
+            bookingId: payment?.bookingId ?? null,
+            traveller: travellerName,
+            amountMinor: event.amountMinor > 0n ? event.amountMinor : (payment?.amountMinor ?? 0n),
+            currency: event.currency,
+            dueAt: event.dueAt ?? new Date(Date.now() + 5 * 86_400_000),
+            note: `Paystack dispute ${event.disputeId}: ${event.reason}`,
+          },
+        });
+        await audit.record(tx, { action: 'BANK_DISPUTE_RECEIVED', entityType: 'BankDispute', entityId: dispute.id, after: { disputeId: event.disputeId, reference: event.reference } });
+      });
+      this.logger.warn({ alert: 'BANK_DISPUTE_RECEIVED', disputeId: event.disputeId, reference: event.reference }, 'Paystack dispute recorded');
+      return 'DISPUTE_RECORDED';
+    }
     return 'IGNORED';
   }
 
@@ -78,10 +107,34 @@ export class MoneyWorker implements OnModuleInit, OnApplicationBootstrap, OnAppl
       if (refunds.checked) this.logger.log(refunds, 'Stale refund check');
       const unanswered = await this.refunds.refundUnanswered();
       if (unanswered) this.logger.log({ unanswered }, 'Cancelled trips refunded without a choice');
+      await this.pauseExpiredOperatorLicences();
     } catch (err) {
       this.logger.error({ err: String(err) }, 'Stale payment check failed');
     } finally {
       this.staleRunning = false;
+    }
+  }
+
+  /** Automatically pauses operator payouts when a NAHCON/IATA licence has expired. */
+  private async pauseExpiredOperatorLicences(now = new Date()): Promise<void> {
+    if (!this.prisma || !this.audit) return;
+    const audit = this.audit;
+    const expired = await this.prisma.operator.findMany({
+      where: { status: 'ACTIVE', payoutsPausedAt: null, licenceExpiresAt: { lt: now } },
+      select: { id: true, name: true, licenceExpiresAt: true },
+      take: 50,
+    });
+    for (const op of expired) {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.operator.update({ where: { id: op.id }, data: { payoutsPausedAt: now } });
+        await audit.record(tx, {
+          action: 'OPERATOR_PAYOUTS_AUTO_PAUSED_EXPIRED_LICENCE',
+          entityType: 'Operator',
+          entityId: op.id,
+          after: { name: op.name, licenceExpiresAt: op.licenceExpiresAt?.toISOString() ?? null },
+        });
+      });
+      this.logger.warn({ alert: 'OPERATOR_LICENCE_EXPIRED', operatorId: op.id }, 'Paused operator payouts due to expired licence');
     }
   }
 }

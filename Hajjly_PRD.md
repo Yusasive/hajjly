@@ -163,6 +163,11 @@ Priority: **P0** = needed for MVP, **P1** = needed soon after, **P2** = later.
 | T-19 | Built: a payment link so family can pay one instalment without an account | P1 |
 | T-20 | Built: ask for seats for family and look after them; support and room requests; hello board and opt-in WhatsApp groups | P1 |
 | T-21 | Built: language for menus and main headings (Hausa, Yoruba, Igbo drafts, to be checked by native speakers), text size, less data, listen | P1 |
+| T-22 | Built: a waiting list for full trips. A seat that comes free is held for whoever has waited longest | P1 |
+| T-23 | Built: urgent help during the trip, which works without internet and sends when the phone is back online | P1 |
+| T-24 | Built: complaints, answered within 5 working days, with one second look by an admin | P1 |
+| T-25 | Built: change the sign-in email; see the exact terms accepted, change choices, download data and ask to close the account | P1 |
+| T-26 | Built: a page for a payment that failed, and for uploads that stopped, with what to do next | P1 |
 | T-15 | Invite a friend to a cohort with a referral link | P2 |
 | T-16 | Alumni community and event listings | P2 |
 
@@ -194,6 +199,8 @@ Priority: **P0** = needed for MVP, **P1** = needed soon after, **P2** = later.
 | A-09 | Onboard operators: licence details, settlement account, status | P0 |
 | A-10 | Edit notification templates without a code release | P0 |
 | A-11 | Reports: bookings per cohort, fill rate, payments received, application stages | P1 |
+| A-13 | Built: show notices to travellers, and pause all payments. Nobody loses a seat in a pause, and dates move by its length | P1 |
+| A-14 | Built: urgent help and complaints lists for staff; operators see urgent help for their own trips | P1 |
 | A-12 | Waitlist management and moving a traveller between cohorts | P1 |
 
 ---
@@ -285,6 +292,9 @@ Messages go out by email, SMS and WhatsApp, with in-app notices as well. Users c
 | Cohort confirmed, cancelled or traveller moved | Traveller | P0 |
 | New booking, document uploaded, payment received | Operator | P0 |
 | New support request, unassigned application, cohort below minimum near deadline | Agent and admin | P1 |
+| Waiting list joined, seat offered, list closed; payments working again; complaint received or answered; urgent help taken | Traveller | P1 |
+| Urgent help asked for | Operator, agent and admin | P0 |
+| Complaint made, account closing asked for | Agent and admin | P1 |
 | Pre-departure reminders (briefing, packing, meeting point) | Traveller | P1 |
 
 All templates are editable by admin without a code release.
@@ -383,6 +393,7 @@ These fill gaps in v1.0 so the tech team can start. Each one needs a yes or a ch
 ## 15. Open questions for the product owner
 
 1. ~~Are staged booking payments wanted?~~ Decided 26 December 2026: yes (P-08). The operator's share settles after each instalment. A missed payment moves the traveller, and what they have paid, to the next batch; they pay or are refunded the price difference. If no batch suits, the normal refund terms apply.
+   Still open since the December 2026 designs: whether the payment company can hold payments until a seat is paid in full, and whether travellers under 18 can be booked by a parent or guardian. Neither is built.
 2. Which licensed operator will run the pilot, and can they open a Paystack subaccount?
 3. Do the proposed refund defaults work for the pilot operator?
 4. What is the pilot cohort's minimum size, capacity and payment deadline?

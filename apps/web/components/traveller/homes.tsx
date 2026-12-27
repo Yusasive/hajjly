@@ -9,8 +9,9 @@ import { api } from '@/lib/api';
 import { cohortPhoto } from '@/lib/cohort-photo';
 import { longDate, naira, weekday } from '@/lib/format';
 import { T } from '@/lib/prefs';
-import { daysToGo, hotelOn, isPaidUp, lagosToday, nextPayment, outstanding, telLink, tripDay, useCohort, useDocuments, useTrip } from '@/lib/traveller';
+import { daysToGo, hotelOn, isPaidUp, lagosToday, nextPayment, outstanding, tripDay, useCohort, useDocuments, useTrip } from '@/lib/traveller';
 import { Journey } from './journey';
+import { Lost } from './lost';
 import { Photo } from './photo';
 import { Guides, PACK_SIZE, SaveToPhone } from './phone-pack';
 import { Doors } from './plan';
@@ -194,7 +195,6 @@ export function TodayHome({ booking: b }: Props) {
   const today = info?.days[day - 1];
   const hotel = info && hotelOn(info, day);
   const room = trip.data?.room;
-  const callable = [...(info?.guides ?? []).filter((g) => g.phone).map((g) => ({ name: g.name, phone: g.phone })), ...(info?.hajjlyPhone ? [{ name: 'Hajjly', phone: info.hajjlyPhone }] : [])];
   return (
     <>
       <PageHead title={weekday(lagosToday())}>Day {day}{today ? `. ${today.title}.` : ` of your trip with ${b.cohort.title}.`}</PageHead>
@@ -202,21 +202,12 @@ export function TodayHome({ booking: b }: Props) {
       <SampleNote show={info?.sample} />
       {trip.error && !trip.data && <Notice tone="error">We couldn’t load today’s plan. Check your connection, or ask your guide.</Notice>}
       {!lost ? (
-        <button type="button" className="tp-b tp-dark w-full" onClick={() => setLost(true)}><T>I’m lost</T></button>
+        <div className="tp-sos">
+          <Link href={`${base}/help`} className="tp-b"><T>Get help now</T></Link>
+          <button type="button" className="tp-b tp-dark" onClick={() => setLost(true)}><T>I’m lost</T></button>
+        </div>
       ) : (
-        <section className="tp-hero hb-harbour tp-lost ui-rise" aria-label="If you are lost">
-          <div>
-            <h2 className="text-[27px]">Stay where you are. Show this to someone in uniform.</h2>
-            <p className="tp-arabic" lang="ar" dir="rtl">أنا تائه. من فضلك ساعدني في الوصول إلى فندقي.</p>
-            <p>I’m lost. Please help me get to my hotel.</p>
-            {hotel && <p className="tp-arabic" lang="ar" dir="rtl">{[hotel.nameArabic, hotel.addressArabic].filter(Boolean).join('، ')}</p>}
-            {hotel && <p>{[hotel.name, hotel.address].filter(Boolean).join(', ')}</p>}
-            <div className="tp-row">
-              {callable.map((p) => <a key={p.name} href={telLink(p.phone)} className="tp-b">Call {p.name}</a>)}
-              <button type="button" className="tp-link" onClick={() => setLost(false)}>I’m okay now</button>
-            </div>
-          </div>
-        </section>
+        <Lost info={info} day={day} onOkay={() => setLost(false)} />
       )}
       <div className="tp-two" style={wide}>
         <div>

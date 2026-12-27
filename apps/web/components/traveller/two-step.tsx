@@ -11,8 +11,8 @@ import { errorText, Loading, Panel, Tag } from './ui';
 
 type Step = 'idle' | 'scan' | 'code' | 'codes' | 'renew' | 'off';
 
-/** Set up, renew or turn off the authenticator app. Every change needs a code. */
-export function TwoStep() {
+/** Set up, renew or turn off the authenticator app. Every change needs a code. Operators (`required`) set it up as they first sign in, and cannot turn it off. */
+export function TwoStep({ required = false }: { required?: boolean }) {
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: ['me', 'two-step'], queryFn: () => api<TwoStepStatus>('/me/two-step') });
   const [step, setStep] = useState<Step>('idle');
@@ -70,7 +70,8 @@ export function TwoStep() {
       <div aria-live="polite" className="flex flex-col gap-4">
         {status.isLoading && <Loading />}
         {status.error && <Notice tone="error">{errorText(status.error)}</Notice>}
-        {step === 'idle' && status.data && !on && (
+        {step === 'idle' && status.data && !on && required && <p>Sign out and in again. We’ll help you set it up.</p>}
+        {step === 'idle' && status.data && !on && !required && (
           <>
             <p>After Google or your email code, we’ll also ask for a 6-digit code from an app on your phone. Someone who gets into your email still can’t get in here.</p>
             <p className="tp-soft">You’ll need an authenticator app, such as Google Authenticator or Microsoft Authenticator. Both are free.</p>
@@ -100,7 +101,7 @@ export function TwoStep() {
         )}
         {step === 'codes' && (
           <>
-            <strong className="font-semibold">{setup ? 'Step 3 of 3. Save your recovery codes' : 'Save your new recovery codes'}</strong>
+            <strong className="font-semibold">{setup ? 'Step 3 of 3. Save your recovery codes' : 'Save your recovery codes'}</strong>
             <p>If you lose your phone, one of these gets you in. Each works once. Keep them somewhere that isn’t your phone. We can’t show them again.</p>
             <ul className="tp-codes">{codes.map((c) => <li key={c}>{c}</li>)}</ul>
             <div className="tp-row">
@@ -112,19 +113,20 @@ export function TwoStep() {
         )}
         {step === 'idle' && on && (
           <>
-            <p>We’ll ask for a code from your app when you sign in, and before you cancel your seat.</p>
-            <p className="tp-soft">{status.data!.recoveryCodesLeft} recovery {status.data!.recoveryCodesLeft === 1 ? 'code' : 'codes'} left. Lost your phone and your codes? <Link href={messageLink('codes')} className="font-semibold underline">Message us</Link>, and we’ll check who you are before letting you back in.</p>
+            <p>{required ? 'We ask for a code from your app each time you sign in. It’s always on for operators, to keep travellers’ passports safe.' : 'We’ll ask for a code from your app when you sign in, and before you cancel your seat.'}</p>
+            {required && status.data!.recoveryCodesLeft === 0 && <p>Get recovery codes now, while you have your phone. If you lose it, one of them lets you sign in.</p>}
+            <p className="tp-soft">{status.data!.recoveryCodesLeft} recovery {status.data!.recoveryCodesLeft === 1 ? 'code' : 'codes'} left. Lost your phone and your codes? <Link href={required ? '/operator/messages' : messageLink('codes')} className="font-semibold underline">Message us</Link>, and we’ll check who you are before letting you back in.</p>
             <div className="tp-row">
-              <button type="button" className="tp-b tp-pale" onClick={() => go('renew')}>Get new recovery codes</button>
-              <button type="button" className="tp-link" onClick={() => go('off')}>Turn off</button>
+              <button type="button" className="tp-b tp-pale" onClick={() => go('renew')}>{status.data!.recoveryCodesLeft ? 'Get new recovery codes' : 'Get recovery codes'}</button>
+              {!required && <button type="button" className="tp-link" onClick={() => go('off')}>Turn off</button>}
             </div>
           </>
         )}
         {step === 'renew' && (
           <>
-            <strong className="font-semibold">Get new recovery codes</strong>
-            <p>Your old ones stop working. Enter a code from your app to go ahead.</p>
-            {codeForm('recovery-codes', 'Get new codes', 'Not now', () => go('idle'))}
+            <strong className="font-semibold">{status.data?.recoveryCodesLeft ? 'Get new recovery codes' : 'Get recovery codes'}</strong>
+            <p>{status.data?.recoveryCodesLeft ? 'Your old ones stop working. ' : ''}Enter a code from your app to go ahead.</p>
+            {codeForm('recovery-codes', 'Show my codes', 'Not now', () => go('idle'))}
           </>
         )}
         {step === 'off' && (

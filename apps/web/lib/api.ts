@@ -1,4 +1,5 @@
 import type { ApiErrorBody, ErrorCode } from '@hajjly/shared';
+import { toast } from './toast';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
 
@@ -21,12 +22,20 @@ function readCookie(name: string): string | undefined {
     ?.slice(name.length + 1);
 }
 
+let csrfPending: Promise<string> | null = null;
 async function ensureCsrf(): Promise<string> {
   const existing = readCookie('hj_csrf');
   if (existing) return existing;
-  const res = await fetch(`${API_URL}/auth/csrf`, { credentials: 'include' });
-  const body = (await res.json()) as { csrfToken: string };
-  return body.csrfToken;
+  csrfPending ??= (async () => {
+    const res = await fetch(`${API_URL}/auth/csrf`, { credentials: 'include' });
+    if (!res.ok) throw new ApiClientError(res.status, 'NETWORK_ERROR', 'Could not initialise session security token.');
+    const body = (await res.json()) as { csrfToken?: string };
+    if (!body?.csrfToken) throw new ApiClientError(500, 'NETWORK_ERROR', 'Missing CSRF token in response.');
+    return body.csrfToken;
+  })().finally(() => {
+    csrfPending = null;
+  });
+  return csrfPending;
 }
 
 // One refresh at a time, shared by every request that got a 401 (avoids
@@ -56,7 +65,10 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
   const headers: Record<string, string> = { ...init.headers };
   const isForm = typeof FormData !== 'undefined' && init.body instanceof FormData;
   if (init.body !== undefined && !isForm) headers['content-type'] = 'application/json';
-  if (method !== 'GET') headers['x-csrf-token'] = await ensureCsrf();
+  if (method !== 'GET') {
+    toast.dismissError(); // trying again: the last error no longer applies
+    headers['x-csrf-token'] = await ensureCsrf();
+  }
 
   let res: Response;
   try {

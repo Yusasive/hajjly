@@ -1,86 +1,137 @@
 'use client';
 
-import { APPLICATION_STATUSES, type ApplicationReviewView, type DecisionResult } from '@hajjly/shared';
-import { Button, Notice } from '@hajjly/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { PageHeader } from '@/components/console/shell';
-import { StatusBadge } from '@/components/status-badge';
+import type { ApplicationReviewView } from '@hajjly/shared';
+import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useMemo, useState } from 'react';
+import { Loading, PageHead, Panel, Tag } from '@/components/traveller/ui';
 import { api } from '@/lib/api';
-import { communityLabel, formatDateTime } from '@/lib/format';
+import { formatDate } from '@/lib/format';
 
-/** A-03: oldest first, so the queue is fair. */
-export default function ApplicationsQueue() {
-  const [status, setStatus] = useState('PENDING');
-  const apps = useQuery({ queryKey: ['staff', 'applications', status], queryFn: () => api<ApplicationReviewView[]>(`/staff/applications${status ? `?status=${status}` : ''}`) });
+type Filter = 'PENDING' | 'APPROVED' | 'WAITLISTED' | 'ALL';
 
-  return (
-    <>
-      <PageHeader title="Applications" subtitle="Approving holds a seat if one is free; otherwise the applicant is waitlisted." />
-      <label className="mb-4 flex items-center gap-2 text-sm">
-        Status
-        <select value={status} onChange={(e) => setStatus(e.target.value)} className="min-h-10 rounded-lg border border-ink/20 bg-white px-3">
-          <option value="">All</option>
-          {APPLICATION_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
-      </label>
-      {apps.data?.length === 0 && <p className="rounded-2xl bg-white p-6 text-ink/60 ring-1 ring-ink/10">Nothing to review.</p>}
-      <ul className="flex flex-col gap-4">
-        {apps.data?.map((a) => <ApplicationCard key={a.id} app={a} />)}
-      </ul>
-    </>
+export default function StaffApplicationsPage() {
+  const [filter, setFilter] = useState<Filter>('PENDING');
+
+  const query = useQuery({
+    queryKey: ['staff', 'applications', 'ALL'],
+    queryFn: () => api<ApplicationReviewView[]>('/staff/applications'),
+  });
+
+  const rows = query.data ?? [];
+  const counts = useMemo(
+    () => ({
+      PENDING: rows.filter((r) => r.status === 'PENDING').length,
+      APPROVED: rows.filter((r) => r.status === 'APPROVED').length,
+      WAITLISTED: rows.filter((r) => r.status === 'WAITLISTED' || r.status === 'DECLINED').length,
+      ALL: rows.length,
+    }),
+    [rows],
   );
-}
 
-function ApplicationCard({ app }: { app: ApplicationReviewView }) {
-  const queryClient = useQueryClient();
-  const [note, setNote] = useState('');
-  const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
-  const [busy, setBusy] = useState(false);
-  const open = app.status === 'PENDING' || app.status === 'WAITLISTED';
+  const visible = useMemo(() => {
+    if (filter === 'ALL') return rows;
+    if (filter === 'WAITLISTED') return rows.filter((r) => r.status === 'WAITLISTED' || r.status === 'DECLINED');
+    return rows.filter((r) => r.status === filter);
+  }, [rows, filter]);
 
-  const decide = async (decision: 'APPROVE' | 'DECLINE' | 'WAITLIST') => {
-    if (decision === 'DECLINE' && !note.trim()) return setMsg({ tone: 'error', text: 'Add a short reason. The traveller will see it.' });
-    setBusy(true);
-    setMsg(undefined);
-    try {
-      const res = await api<DecisionResult>(`/staff/applications/${app.id}/decision`, { method: 'POST', body: { decision, note: note || undefined } });
-      setMsg({ tone: 'success', text: res.outcome === 'WAITLISTED' && decision === 'APPROVE' ? 'The cohort is full, so they were waitlisted.' : `Marked ${res.outcome.toLowerCase()}.` });
-      await queryClient.invalidateQueries({ queryKey: ['staff', 'applications'] });
-    } catch (err) {
-      setMsg({ tone: 'error', text: err instanceof Error ? err.message : 'Failed' });
-    } finally {
-      setBusy(false);
-    }
-  };
+  if (query.isLoading) return <Loading />;
 
-  const t = app.traveller;
   return (
-    <li className="flex flex-col gap-4 rounded-2xl border border-ink/10 bg-white p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="font-semibold">{t.firstName} {t.lastName} <span className="font-normal text-ink/60">· {app.answers.profession}{app.answers.organisation ? `, ${app.answers.organisation}` : ''}</span></p>
-          <p className="text-sm text-ink/60">{t.city ?? 'City not given'} · {t.email ?? t.phone} · applied {formatDateTime(app.createdAt)}</p>
-        </div>
-        <StatusBadge status={app.status} />
+    <div className="tp-page">
+      <div className="tp-row justify-between items-start">
+        <PageHead title="Applications">
+          Answer each one within 5 working days. The operator’s check happens inside that time, so leave them a day or two.
+        </PageHead>
+        <Link href="/staff/apply" className="tp-b tp-dark">
+          Help someone apply
+        </Link>
       </div>
-      <p className="text-sm">
-        <span className="text-ink/60">Cohort:</span> {app.cohort.title} ({communityLabel(app.cohort.communityTag)}), {app.cohort.seatsLeft} of {app.cohort.capacity} seats left
-      </p>
-      <blockquote className="rounded-xl bg-sand-100 p-4 text-sm text-ink/80">{app.answers.motivation}</blockquote>
-      {app.answers.linkedInUrl && <a href={app.answers.linkedInUrl} target="_blank" rel="noreferrer noopener" className="text-sm text-pine underline">LinkedIn profile</a>}
-      {app.reviewNote && <p className="text-sm text-ink/60">Note: {app.reviewNote}</p>}
-      {open && (
-        <div className="flex flex-col gap-3">
-          <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (required to decline; shown to the traveller)" className="min-h-11 rounded-lg border border-ink/20 px-3 text-sm" />
-          <div className="flex flex-wrap gap-2">
-            <Button loading={busy} onClick={() => decide('APPROVE')}>Approve</Button>
-            {app.status !== 'WAITLISTED' && <Button variant="secondary" disabled={busy} onClick={() => decide('WAITLIST')}>Waitlist</Button>}
-            <Button variant="secondary" disabled={busy} onClick={() => decide('DECLINE')}>Decline</Button>
-          </div>
+
+      <Panel>
+        <div className="tp-pills" role="group" aria-label="Filter applications">
+          <button type="button" aria-pressed={filter === 'PENDING'} onClick={() => setFilter('PENDING')}>
+            To read {counts.PENDING}
+          </button>
+          <button type="button" aria-pressed={filter === 'APPROVED'} onClick={() => setFilter('APPROVED')}>
+            With operator {counts.APPROVED}
+          </button>
+          <button type="button" aria-pressed={filter === 'WAITLISTED'} onClick={() => setFilter('WAITLISTED')}>
+            Answered {counts.WAITLISTED}
+          </button>
+          <button type="button" aria-pressed={filter === 'ALL'} onClick={() => setFilter('ALL')}>
+            All {counts.ALL}
+          </button>
         </div>
-      )}
-      {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
-    </li>
+
+        <div className="tp-table-wrap">
+          <table className="tp-table">
+            <thead>
+              <tr>
+                <th>Applicant</th>
+                <th>Trip</th>
+                <th>What they do</th>
+                <th>Applied on</th>
+                <th>Stage</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="tp-soft">
+                    No applications in this view right now.
+                  </td>
+                </tr>
+              ) : (
+                visible.map((a) => {
+                  const answers = (a.answers ?? {}) as Record<string, unknown>;
+                  const name = [a.traveller.firstName, a.traveller.lastName].filter(Boolean).join(' ') || a.traveller.email || 'Applicant';
+                  const work = a.traveller.profession || (typeof answers.work === 'string' ? answers.work : '—');
+                  return (
+                    <tr key={a.id}>
+                      <td>
+                        <Link href={`/staff/applications/${a.id}`} className="tp-link">
+                          {name}
+                        </Link>
+                      </td>
+                      <td>{a.cohort.title}</td>
+                      <td>{work}</td>
+                      <td>{formatDate(a.createdAt)}</td>
+                      <td>
+                        <Tag tone={a.status === 'PENDING' ? 'warn' : a.status === 'APPROVED' ? 'good' : undefined}>
+                          {a.status === 'PENDING' ? 'To read' : a.status === 'APPROVED' ? 'Approved' : a.status.toLowerCase()}
+                        </Tag>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+
+      <div className="tp-trips">
+        <Panel title="How to decide">
+          <ul className="tp-dots">
+            <li>Check that they fit the cohort’s community or open rules.</li>
+            <li>Never judge by age, gender or background.</li>
+            <li>If something is unclear, ask a question before declining.</li>
+            <li>Never review an application you helped fill in yourself.</li>
+          </ul>
+        </Panel>
+        <Panel title="Full cohorts">
+          <p className="tp-soft">
+            When a departure has no seats left, approve eligible applicants onto the waiting list so they are offered a seat first if one opens.
+          </p>
+        </Panel>
+        <Panel title="Someone needs a hand?">
+          <p className="tp-soft">For parents, elders or anyone who prefers talking it through over the phone.</p>
+          <Link href="/staff/apply" className="tp-link">
+            Help someone apply
+          </Link>
+        </Panel>
+      </div>
+    </div>
   );
 }

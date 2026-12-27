@@ -82,8 +82,9 @@ export class OutboxRelay implements OnApplicationBootstrap, OnApplicationShutdow
           LIMIT ${BATCH_SIZE}
           FOR UPDATE SKIP LOCKED`;
 
-        const published: bigint[] = [];
-        for (const row of rows) {
+        if (!rows.length) return 0;
+
+        const jobs = rows.map((row) => {
           const requestId = typeof row.payload?._requestId === 'string' ? row.payload._requestId : undefined;
           const event: PublishedEvent = {
             eventId: row.id.toString(),
@@ -94,15 +95,28 @@ export class OutboxRelay implements OnApplicationBootstrap, OnApplicationShutdow
             occurredAt: row.createdAt.toISOString(),
             ...(requestId ? { requestId } : {}),
           };
-          try {
-            await this.queue.add(row.eventType, event, { jobId: `outbox-${event.eventId}` });
-            published.push(row.id);
-          } catch (err) {
-            await tx.outboxEvent.update({
-              where: { id: row.id },
-              data: { attempts: { increment: 1 }, lastError: String(err).slice(0, 1000) },
-            });
-            break; // keep ordering: stop at the first failure and retry next tick
+          return { name: row.eventType, data: event, opts: { jobId: `outbox-${event.eventId}` } };
+        });
+
+        let published: bigint[] = [];
+        try {
+          await this.queue.addBulk(jobs);
+          published = rows.map((r) => r.id);
+        } catch {
+          // Fall back to ordered per-row enqueue so we record the exact failing row without losing progress.
+          for (let i = 0; i < rows.length; i++) {
+            const row = rows[i]!;
+            const job = jobs[i]!;
+            try {
+              await this.queue.add(job.name, job.data, job.opts);
+              published.push(row.id);
+            } catch (err) {
+              await tx.outboxEvent.update({
+                where: { id: row.id },
+                data: { attempts: { increment: 1 }, lastError: String(err).slice(0, 1000) },
+              });
+              break;
+            }
           }
         }
 

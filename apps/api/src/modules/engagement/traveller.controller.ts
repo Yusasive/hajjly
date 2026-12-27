@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import { activityQuery, tripFeedbackSchema, type ActivityPage, type TripFeedbackState, type TripFeedbackView } from '@hajjly/shared';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { activityQuery, operatorActivityQuerySchema, reviewSharingSchema, tripFeedbackSchema, type ActivityPage, type OperatorActivityPage, type TripFeedbackState, type TripFeedbackView } from '@hajjly/shared';
 import type { z } from 'zod';
 import { ZodPipe } from '../../platform/http/zod.pipe';
 import { CurrentUser, Roles, STAFF, type AuthUser } from '../identity';
@@ -32,6 +32,11 @@ export class TripFeedbackController {
   give(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(tripFeedbackSchema)) body: z.output<typeof tripFeedbackSchema>): Promise<TripFeedbackState> {
     return this.feedback.give(user.id, id, body);
   }
+
+  @Patch()
+  share(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body(new ZodPipe(reviewSharingSchema)) body: z.output<typeof reviewSharingSchema>): Promise<TripFeedbackState> {
+    return this.feedback.share(user.id, id, body.mayShare);
+  }
 }
 
 @Roles(...STAFF)
@@ -42,5 +47,17 @@ export class StaffFeedbackController {
   @Get()
   list(): Promise<TripFeedbackView[]> {
     return this.feedback.list();
+  }
+}
+
+@Roles('OPERATOR')
+@Controller('operator/activity')
+export class OperatorActivityController {
+  constructor(private readonly activity: ActivityService) {}
+
+  @Get()
+  list(@CurrentUser() user: AuthUser, @Query(new ZodPipe(operatorActivityQuerySchema)) q: z.output<typeof operatorActivityQuerySchema>): Promise<OperatorActivityPage> {
+    if (!user.operatorId) return Promise.resolve({ entries: [], next: null });
+    return this.activity.forOperator(user.operatorId, q);
   }
 }

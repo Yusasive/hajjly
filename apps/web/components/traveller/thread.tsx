@@ -7,6 +7,7 @@ import { useState, type FormEvent } from 'react';
 import { TextArea } from '@/components/forms/inputs';
 import { api } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import { toast } from '@/lib/toast';
 import { Listen } from './listen';
 import { errorText, Loading, Panel } from './ui';
 
@@ -16,17 +17,15 @@ export function Thread({ id }: { id: string }) {
   const thread = useQuery({ queryKey: ['support', id], queryFn: () => api<SupportThreadView>(`/support/threads/${id}`), refetchInterval: 30_000 });
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError(undefined);
     try {
       queryClient.setQueryData(['support', id], await api<SupportThreadView>(`/support/threads/${id}/messages`, { method: 'POST', body: { body } }));
       setBody('');
     } catch (err) {
-      setError(errorText(err, 'We couldn’t send that. Try again.'));
+      toast.error(errorText(err, 'We couldn’t send that. Try again.'));
     } finally {
       setBusy(false);
     }
@@ -52,7 +51,6 @@ export function Thread({ id }: { id: string }) {
       </ol>
       <form onSubmit={send} className="flex flex-col gap-4">
         <TextArea label="Your message" className="min-h-28" value={body} onChange={(e) => setBody(e.target.value)} />
-        {error && <Notice tone="error">{error}</Notice>}
         <Button type="submit" loading={busy} disabled={!body.trim()}>Send</Button>
       </form>
     </Panel>

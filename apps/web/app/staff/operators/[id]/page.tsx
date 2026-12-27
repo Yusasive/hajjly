@@ -1,7 +1,7 @@
 'use client';
 
-import type { OperatorView } from '@hajjly/shared';
-import { Button, Field, Notice } from '@hajjly/ui';
+import type { AdminOperatorRecordView, OperatorView } from '@hajjly/shared';
+import { Button, Field } from '@hajjly/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
@@ -9,6 +9,7 @@ import { PageHeader, Table } from '@/components/console/shell';
 import { StatusBadge } from '@/components/status-badge';
 import { api } from '@/lib/api';
 import { useIsAdmin } from '@/lib/use-role';
+import { toast } from '@/lib/toast';
 
 export default function StaffOperator() {
   const { id } = useParams<{ id: string }>();
@@ -16,15 +17,18 @@ export default function StaffOperator() {
   const queryClient = useQueryClient();
   const key = ['staff', 'operator', id];
   const op = useQuery({ queryKey: key, queryFn: () => api<OperatorView>(`/staff/operators/${id}`) });
-  const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
+  const record = useQuery({
+    queryKey: ['staff', 'admin', 'operator-record', id],
+    queryFn: () => api<AdminOperatorRecordView>(`/staff/admin/operators/${id}/record`),
+    enabled: isAdmin,
+  });
 
   const run = async (fn: () => Promise<OperatorView>, ok: string) => {
-    setMsg(undefined);
     try {
       queryClient.setQueryData(key, await fn());
-      setMsg({ tone: 'success', text: ok });
+      toast.success(ok);
     } catch (err) {
-      setMsg({ tone: 'error', text: err instanceof Error ? err.message : 'Failed' });
+      toast.error(err instanceof Error ? err.message : 'Failed');
     }
   };
 
@@ -46,8 +50,26 @@ export default function StaffOperator() {
         }
       />
       <div className="flex flex-col gap-6">
-        {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
-        {isAdmin && !o.paystackSubaccount && <Subaccount operatorId={id} onCreated={(v) => { queryClient.setQueryData(key, v); setMsg({ tone: 'success', text: `Subaccount ${v.paystackSubaccount} created.` }); }} />}
+        {isAdmin && record.data && (
+          <section className="rounded-2xl border border-ink/10 bg-white p-6">
+            <h2 className="mb-3 text-lg font-semibold">Performance record</h2>
+            {record.data.trips.length === 0 ? (
+              <p className="text-sm text-ink/60">No completed departures recorded for this operator yet.</p>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {record.data.trips.map((t) => (
+                  <div key={t.cohortId} className="rounded-xl border border-ink/10 p-3 text-sm">
+                    <div className="font-semibold">{t.title}</div>
+                    <div className="text-ink/70">
+                      {t.travellers} travellers · Guide {t.guideAvg.toFixed(1)}/5 · Hotel {t.hotelAvg.toFixed(1)}/5 · Complaints {t.complaints} · Refused visas {t.visasRefused}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+        {isAdmin && !o.paystackSubaccount && <Subaccount operatorId={id} onCreated={(v) => { queryClient.setQueryData(key, v); toast.success(`Subaccount ${v.paystackSubaccount} created.`); }} />}
         <Details op={o} readOnly={!isAdmin} onSave={(body) => run(() => api(`/staff/operators/${id}`, { method: 'PATCH', body }), 'Saved.')} />
         <section>
           <h2 className="mb-3 text-xl font-semibold">Operator staff</h2>
@@ -115,23 +137,21 @@ function Subaccount({ operatorId, onCreated }: { operatorId: string; onCreated: 
   const [bankCode, setBankCode] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [resolved, setResolved] = useState<string>();
-  const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
   const loadBanks = async () => {
     try {
       setBanks(await api('/staff/banks'));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load banks');
+      toast.error(err instanceof Error ? err.message : 'Could not load banks');
     }
   };
   const check = async () => {
-    setError(undefined);
     setResolved(undefined);
     try {
       setResolved((await api<{ accountName: string }>(`/staff/banks/resolve?bankCode=${bankCode}&accountNumber=${accountNumber}`)).accountName);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not check the account');
+      toast.error(err instanceof Error ? err.message : 'Could not check the account');
     }
   };
   const create = async () => {
@@ -139,7 +159,7 @@ function Subaccount({ operatorId, onCreated }: { operatorId: string; onCreated: 
     try {
       onCreated(await api<OperatorView>(`/staff/operators/${operatorId}/subaccount`, { method: 'POST', body: { bankCode, accountNumber, confirmedAccountName: resolved } }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      toast.error(err instanceof Error ? err.message : 'Failed');
     } finally {
       setBusy(false);
     }
@@ -172,7 +192,6 @@ function Subaccount({ operatorId, onCreated }: { operatorId: string; onCreated: 
           <Button loading={busy} onClick={create}>Yes, create subaccount</Button>
         </div>
       )}
-      {error && <Notice tone="error">{error}</Notice>}
     </section>
   );
 }

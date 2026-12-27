@@ -1,10 +1,10 @@
 'use client';
 
 import { describeRefundSchedule, minorToNairaInput, parseNairaToMinor, STANDARD_UMRAH_CHECKLIST, DEFAULT_REFUND_SCHEDULE, type ChecklistItem, type PackageView, type RefundRule } from '@hajjly/shared';
-import { Button, Field, Notice } from '@hajjly/ui';
-import { useState } from 'react';
+import { Button, Field } from '@hajjly/ui';
 import { useFieldArray, useForm } from 'react-hook-form';
 import { applyServerErrors } from '@/lib/form-errors';
+import { toast } from '@/lib/toast';
 import { Fieldset, TextArea } from './inputs';
 
 interface FormValues {
@@ -29,8 +29,6 @@ const small = 'min-h-10 rounded-lg border border-ink/20 bg-white px-3 text-sm';
 
 /** O-02: package editor. Shows the refund wording travellers will read as it is typed. */
 export function PackageForm({ initial, readOnly, submitLabel, onSubmit }: { initial?: PackageView; readOnly?: boolean; submitLabel: string; onSubmit: (body: PackageBody) => Promise<void> }) {
-  const [error, setError] = useState<string>();
-  const [saved, setSaved] = useState(false);
   const form = useForm<FormValues>({
     defaultValues: {
       name: initial?.name ?? '',
@@ -47,8 +45,6 @@ export function PackageForm({ initial, readOnly, submitLabel, onSubmit }: { init
   const schedule = form.watch('refundSchedule').map((r) => ({ ...r, daysBeforeDepartureMin: Number(r.daysBeforeDepartureMin), percentOfPackage: Number(r.percentOfPackage) }));
 
   const submit = form.handleSubmit(async (v) => {
-    setError(undefined);
-    setSaved(false);
     const priceMinor = parseNairaToMinor(v.price);
     if (!priceMinor) {
       form.setError('price', { message: 'Enter the price in naira, e.g. 4,200,000' });
@@ -63,9 +59,9 @@ export function PackageForm({ initial, readOnly, submitLabel, onSubmit }: { init
         refundSchedule: schedule,
         documentChecklist: v.documentChecklist.map((d) => ({ ...d, notes: d.notes || undefined })),
       });
-      setSaved(true);
+      toast.success('Saved.');
     } catch (err) {
-      setError(applyServerErrors(err, form.setError, ['name', 'termsMarkdown']) ?? (err as Error).message);
+      toast.error(applyServerErrors(err, form.setError, ['name', 'termsMarkdown']) ?? (err as Error).message);
     }
   });
 
@@ -125,8 +121,6 @@ export function PackageForm({ initial, readOnly, submitLabel, onSubmit }: { init
         />
       </fieldset>
 
-      {error && <Notice tone="error">{error}</Notice>}
-      {saved && <Notice tone="success">Saved.</Notice>}
       {!readOnly && <Button type="submit" loading={form.formState.isSubmitting}>{submitLabel}</Button>}
     </form>
   );

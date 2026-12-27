@@ -90,6 +90,7 @@ a, summary, select, input, textarea, .hb-chip, .hb-pill, .hb-batch { transition:
 
 /* ---------- Feedback ---------- */
 .ui-notice, .ui-error { --rise: -6px; animation: m-rise var(--t-base) var(--ease-out); }
+.ui-toast { --rise: -14px; animation: m-rise var(--t-base) var(--ease-out); }
 .ui-pop { animation: m-pop var(--t-base) var(--ease-out); }
 .ui-rise { animation: m-rise var(--t-base) var(--ease-out); }
 .ui-bar, .op-track > span { transform-origin: left; animation: m-grow-x 0.7s var(--ease-out) 0.1s backwards; transition: width 0.4s var(--ease-out); }

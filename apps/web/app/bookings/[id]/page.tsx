@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { BookingState, needsMove } from '@/components/traveller/booking-state';
-import { GiveUpSeat } from '@/components/traveller/give-up-seat';
+import { RefundTerms } from '@/components/traveller/pay-panel';
 import { Photo } from '@/components/traveller/photo';
 import { errorText, Loading, PageHead, Panel, SampleNote, SeatsTaken, Steps } from '@/components/traveller/ui';
 import { usePaymentReturn } from '@/lib/checkout';
@@ -82,7 +82,16 @@ function Trip({ booking: b }: { booking: BookingView }) {
               items={steps.map((s, i) => ({ title: STAGE_LABELS[s], text: at.has(s) && i <= reached ? dayOf(at.get(s)!) : undefined }))}
             />
           </Panel>
-          {!over && !isOn && <GiveUpSeat booking={b} />}
+          {!over && !isOn && (
+            <Panel title="Give up your seat">
+              <p>We’ll show what you’d get back before anything is cancelled.</p>
+              <Link href={`/bookings/${b.id}/cancel`} className="tp-b tp-pale">See my refund</Link>
+              <details>
+                <summary className="tp-link">What if I cancel later?</summary>
+                <RefundTerms booking={b} />
+              </details>
+            </Panel>
+          )}
         </div>
         <div>
           {!!trip?.info?.days.length && (

@@ -57,6 +57,9 @@ export class UsersService {
     const existing = bySub ?? (await this.prisma.user.findUnique({ where: { email: identity.email } }));
 
     if (existing) {
+      if (existing.status !== 'ACTIVE') {
+        throw ApiError.forbidden('This account is suspended. Contact support.');
+      }
       if (MFA_ROLES.includes(existing.role)) {
         throw new ApiError('GOOGLE_SSO_NOT_ALLOWED', 'Staff and operator accounts must sign in with an email code.', HttpStatus.FORBIDDEN);
       }
