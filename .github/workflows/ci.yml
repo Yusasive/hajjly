@@ -37,7 +37,7 @@ jobs:
       - name: Schema lint (no wallet, balance, savings, stored value or top-up)
         run: pnpm check:schema
 
-      - name: UI audit (AC10: no wallet, balance, savings, stored value or top-up screens/fields)
+      - name: 'UI audit (AC10: no wallet, balance, savings, stored value or top-up screens/fields)'
         run: pnpm check:ui
 
       - name: Zero-downtime migration lint (TRD 14.3)
